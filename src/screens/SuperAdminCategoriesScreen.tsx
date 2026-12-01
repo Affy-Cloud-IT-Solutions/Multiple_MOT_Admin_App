@@ -986,6 +986,18 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
                       </View>
                     </View>
 
+                    {svc.ccPricing?.enabled ? (
+                      <View style={{ marginTop: 8, padding: 8, borderRadius: 8, backgroundColor: isDarkMode ? '#0F172A' : '#EFF6FF', borderWidth: 1, borderColor: '#3B82F630' }}>
+                        <Text style={{ fontSize: 11, fontFamily: fonts.bold, color: '#1D4ED8', marginBottom: 4 }}>
+                          Engine CC Tier Rates:
+                        </Text>
+                        <Text style={{ fontSize: 11, fontFamily: fonts.medium, color: theme.colors.text }}>
+                          0-1.2L: £{svc.ccPricing.up_to_1200 ?? svc.price} • 1.2-1.5L: £{svc.ccPricing['1201_to_1500'] ?? svc.price} • 1.5-2.0L: £{svc.ccPricing['1501_to_2000'] ?? svc.price}{'\n'}
+                          2.0-2.4L: £{svc.ccPricing['2001_to_2400'] ?? svc.price} • 2.4-3.5L: £{svc.ccPricing['2401_to_3500'] ?? svc.price} • 3.5L+: £{svc.ccPricing['3501_plus'] ?? svc.price}
+                        </Text>
+                      </View>
+                    ) : null}
+
                     {svc.description && svc.description.trim() ? (
                       <Text style={[styles.approvalDesc, { color: theme.colors.placeholder }]}>
                         "{svc.description}"

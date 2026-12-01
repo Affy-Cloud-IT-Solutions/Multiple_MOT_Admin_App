@@ -15,33 +15,51 @@ import { useAppTheme } from '../context/ThemeContext';
 import { useAppValues, GaragePricing, DEFAULT_UK_BENCHMARK_PRICING } from '../context/DataContext';
 import { fonts } from '../theme/theme';
 import HeaderMenuButton from '../components/HeaderMenuButton';
-import TieredPricingConfigurator from '../components/TieredPricingConfigurator';
+import TieredPricingConfigurator, {
+  CatalogServiceSelection,
+  buildCatalogSelections,
+} from '../components/TieredPricingConfigurator';
 
 export default function AdminServicesScreen({ navigation }: any) {
   const { theme, isDarkMode } = useAppTheme();
   const {
     user,
     garages,
+    currentGarage,
+    fetchCurrentGarage,
     fetchGaragePricing,
     updateGaragePricing,
+    fetchServiceCatalog,
+    selectCatalogServices,
   } = useAppValues();
 
   const isGarageAdmin = user?.role === 'garage_admin' || user?.role === 'admin';
   const isStaff = user?.role === 'staff';
 
   // Selected Garage resolution
-  const myGarageId = user?.garageId || (garages.length > 0 ? garages[0]._id || garages[0].id : '');
+  const myGarageId = user?.garageId || currentGarage?._id || currentGarage?.id || (garages.length > 0 ? garages[0]._id || garages[0].id : '');
   const [selectedGarageId] = useState<string>(myGarageId || '');
 
   const [pricing, setPricing] = useState<GaragePricing>(DEFAULT_UK_BENCHMARK_PRICING);
+  const [catalogGroups, setCatalogGroups] = useState<any[]>([]);
+  const [catalogSelections, setCatalogSelections] = useState<CatalogServiceSelection[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [savingPricing, setSavingPricing] = useState(false);
 
   const isFetchingRef = useRef(false);
+  const hasLoadedOnceRef = useRef(false);
+
+  const activeGarageObj =
+    (currentGarage && String(currentGarage._id || currentGarage.id) === String(selectedGarageId || myGarageId)
+      ? currentGarage
+      : garages.find((g: any) => String(g._id || g.id) === String(selectedGarageId || myGarageId))) || currentGarage;
+
+  const fallbackGarageId = garages[0]?._id || garages[0]?.id || '';
+  const targetGarageId = selectedGarageId || user?.garageId || currentGarage?._id || currentGarage?.id || fallbackGarageId;
 
   const loadPricing = useCallback(async (targetId?: string, isManualRefresh = false) => {
-    const targetGId = targetId || selectedGarageId || user?.garageId || (garages[0]?._id || garages[0]?.id);
+    const targetGId = targetId || targetGarageId;
     if (!targetGId) {
       setLoading(false);
       return;
@@ -51,13 +69,28 @@ export default function AdminServicesScreen({ navigation }: any) {
     isFetchingRef.current = true;
 
     try {
-      if (!isManualRefresh) {
+      if (!hasLoadedOnceRef.current && !isManualRefresh) {
         setLoading(true);
       }
-      const p = await fetchGaragePricing(targetGId);
+      const [p, groups, freshGarage] = await Promise.all([
+        fetchGaragePricing(targetGId).catch(() => null),
+        fetchServiceCatalog().catch(() => []),
+        fetchCurrentGarage().catch(() => null),
+      ]);
       if (p && (p.servicingTiers || p.servicing)) {
         setPricing(p);
       }
+      const resolvedGroups = Array.isArray(groups) ? groups : [];
+      setCatalogGroups(resolvedGroups);
+      const garageSvcs = freshGarage?.services || [];
+      setCatalogSelections(
+        buildCatalogSelections(
+          resolvedGroups,
+          garageSvcs,
+          Boolean(freshGarage?.servicesConfigured ?? true)
+        )
+      );
+      hasLoadedOnceRef.current = true;
     } catch (err: any) {
       console.warn('Could not fetch garage pricing:', err);
     } finally {
@@ -65,7 +98,7 @@ export default function AdminServicesScreen({ navigation }: any) {
       setRefreshing(false);
       isFetchingRef.current = false;
     }
-  }, [selectedGarageId, user?.garageId, garages, fetchGaragePricing]);
+  }, [targetGarageId, fetchGaragePricing, fetchServiceCatalog, fetchCurrentGarage]);
 
   useEffect(() => {
     loadPricing();
@@ -73,28 +106,57 @@ export default function AdminServicesScreen({ navigation }: any) {
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
-    loadPricing(selectedGarageId, true);
-  }, [loadPricing, selectedGarageId]);
+    loadPricing(targetGarageId, true);
+  }, [loadPricing, targetGarageId]);
 
   const handleSavePricing = async () => {
     if (!isGarageAdmin) {
       Alert.alert('Permission Denied', 'Only the Garage Owner / Admin can update pricing rates.');
       return;
     }
-    const targetGId = selectedGarageId || user?.garageId || (garages[0]?._id || garages[0]?.id);
+    const targetGId = targetGarageId;
     if (!targetGId) {
       Alert.alert('Error', 'No garage identified.');
       return;
     }
     setSavingPricing(true);
     try {
-      await updateGaragePricing(targetGId, pricing);
+      const selectedPayload = catalogSelections
+        .filter((s) => s.selected)
+        .map((s) => {
+          const parsedPrice = parseFloat(s.price);
+          const parsedDur = parseInt(s.duration, 10);
+          return {
+            serviceId: s.serviceId,
+            name: s.name,
+            category: s.category,
+            price: !isNaN(parsedPrice) && parsedPrice >= 0 ? parsedPrice : 45,
+            duration: !isNaN(parsedDur) && parsedDur > 0 ? parsedDur : 45,
+            description: s.description,
+            isActive: true,
+            ccPricing: s.ccPricing,
+          };
+        });
+
+      const catalogRes = await selectCatalogServices(targetGId, selectedPayload);
+      const pricingRes = await updateGaragePricing(targetGId, pricing);
+
+      if (pricingRes?.pricing && (pricingRes.pricing.servicingTiers || pricingRes.pricing.servicing)) {
+        setPricing(pricingRes.pricing);
+      }
+      const latestServices = Array.isArray(pricingRes?.services)
+        ? pricingRes.services
+        : (Array.isArray(catalogRes?.services) ? catalogRes.services : null);
+      if (latestServices && catalogGroups.length > 0) {
+        setCatalogSelections(buildCatalogSelections(catalogGroups, latestServices, true));
+      }
+
       Alert.alert(
-        'Pricing Rates Saved! 🏷️',
-        'Successfully updated 6-tier routine servicing, MOT bundle discounts, delivery options, and labour rates.'
+        'Pricing & Services Saved! 🏷️',
+        'Updated 6-tier CC matrix, Super Admin catalog selections (with CC pricing), MOT combos, and delivery options.'
       );
     } catch (e: any) {
-      Alert.alert('Error', e.message || 'Failed to save pricing rates.');
+      Alert.alert('Save Error', e.message || 'Failed to save pricing rates.');
     } finally {
       setSavingPricing(false);
     }
@@ -141,9 +203,15 @@ export default function AdminServicesScreen({ navigation }: any) {
             }
           >
             <TieredPricingConfigurator
+              garageId={selectedGarageId || myGarageId}
               pricing={pricing}
               onChange={setPricing}
               onApplyStandardRates={() => setPricing({ ...DEFAULT_UK_BENCHMARK_PRICING })}
+              catalogGroups={catalogGroups}
+              catalogSelections={catalogSelections}
+              onCatalogSelectionsChange={setCatalogSelections}
+              garageServices={activeGarageObj?.services || []}
+              onGarageServicesRefresh={() => fetchCurrentGarage()}
               isSaving={savingPricing}
               onSave={handleSavePricing}
               showSaveButton={isGarageAdmin}

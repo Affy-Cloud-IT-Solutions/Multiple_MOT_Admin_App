@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -8,65 +8,238 @@ import {
   Switch,
   ScrollView,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useAppTheme } from '../context/ThemeContext';
 import { fonts } from '../theme/theme';
 import {
+  useAppValues,
   GaragePricing,
   ServicingTierPrice,
+  ServiceCatalogGroup,
+  ServiceCcPricing,
   DEFAULT_UK_BENCHMARK_PRICING,
 } from '../context/DataContext';
 
+export interface CatalogServiceSelection {
+  id: string;
+  serviceId?: string;
+  name: string;
+  category: string;
+  price: string;
+  duration: string;
+  description: string;
+  icon: string;
+  selected: boolean;
+  ccPricing: ServiceCcPricing;
+}
+
 export interface TieredPricingConfiguratorProps {
+  garageId?: string;
   pricing: GaragePricing;
   onChange: (updated: GaragePricing) => void;
   onApplyStandardRates?: () => void;
   isSaving?: boolean;
   onSave?: () => void;
   showSaveButton?: boolean;
+  catalogGroups?: ServiceCatalogGroup[];
+  catalogSelections?: CatalogServiceSelection[];
+  onCatalogSelectionsChange?: (items: CatalogServiceSelection[]) => void;
+  garageServices?: any[];
+  onGarageServicesRefresh?: () => Promise<any> | void;
 }
 
-const CC_BRACKET_META: Array<{
+export const CC_BRACKET_META: Array<{
   key: keyof GaragePricing['servicingTiers'];
   label: string;
   sub: string;
   shortLabel: string;
   examples: string;
+  scaleFactor: number;
 }> = [
-  { key: 'up_to_1200', label: '0 - 1200cc', shortLabel: 'Up to 1.2L', sub: 'City / Small Cars', examples: 'Fiesta 1.0, Polo 1.2, Corsa 1.2' },
-  { key: '1201_to_1500', label: '1201 - 1500cc', shortLabel: '1.2L - 1.5L', sub: 'Hatchbacks', examples: 'Focus 1.5, Golf 1.4, Astra 1.4' },
-  { key: '1501_to_2000', label: '1501 - 2000cc', shortLabel: '1.5L - 2.0L', sub: 'Family / Saloons', examples: 'BMW 320d, Golf GTi, Passat 2.0' },
-  { key: '2001_to_2400', label: '2001 - 2400cc', shortLabel: '2.0L - 2.4L', sub: 'Executive / SUVs', examples: 'Audi A4 2.0T / 2.4, Mondeo 2.2' },
-  { key: '2401_to_3500', label: '2401 - 3500cc', shortLabel: '2.4L - 3.5L', sub: 'Large V6 / Pickups', examples: 'BMW 330d 3.0, Ranger 3.2' },
-  { key: '3501_plus', label: '3501cc+', shortLabel: '3.5L+ V8', sub: 'High-Displacement', examples: 'Range Rover V8, Porsche 4.0' },
+  { key: 'up_to_1200', label: '0 - 1200cc', shortLabel: 'Up to 1.2L', sub: 'City / Small Cars', examples: 'Fiesta 1.0, Polo 1.2, Corsa 1.2', scaleFactor: 0.85 },
+  { key: '1201_to_1500', label: '1201 - 1500cc', shortLabel: '1.2L - 1.5L', sub: 'Hatchbacks', examples: 'Focus 1.5, Golf 1.4, Astra 1.4', scaleFactor: 0.92 },
+  { key: '1501_to_2000', label: '1501 - 2000cc', shortLabel: '1.5L - 2.0L', sub: 'Family / Saloons', examples: 'BMW 320d, Golf GTi, Passat 2.0', scaleFactor: 1.0 },
+  { key: '2001_to_2400', label: '2001 - 2400cc', shortLabel: '2.0L - 2.4L', sub: 'Executive / SUVs', examples: 'Audi A4 2.0T / 2.4, Mondeo 2.2', scaleFactor: 1.1 },
+  { key: '2401_to_3500', label: '2401 - 3500cc', shortLabel: '2.4L - 3.5L', sub: 'Large V6 / Pickups', examples: 'BMW 330d 3.0, Ranger 3.2', scaleFactor: 1.25 },
+  { key: '3501_plus', label: '3501cc+', shortLabel: '3.5L+ V8', sub: 'High-Displacement', examples: 'Range Rover V8, Porsche 4.0', scaleFactor: 1.45 },
 ];
 
-const DEFAULT_SAMPLE_ADDONS = [
-  { name: 'Full DPF Clean', price: 299, description: 'Deep particulate filter chemical flush & regeneration', enabled: true },
-  { name: 'Air Conditioning Regas (R134a)', price: 60, description: 'Complete AC refrigerant drain, vacuum test and recharge', enabled: true },
-  { name: 'Tyres - Quote on arrival', price: 60, description: 'Inspection and quote on vehicle tyre replacement', enabled: true },
-];
+export function buildScaledCcPricing(basePrice: number, enabled = true): ServiceCcPricing {
+  const safeBase = !isNaN(Number(basePrice)) && Number(basePrice) >= 0 ? Number(basePrice) : 45;
+  const out: ServiceCcPricing = { enabled };
+  CC_BRACKET_META.forEach((b) => {
+    out[b.key] = Math.round(safeBase * b.scaleFactor);
+  });
+  return out;
+}
+
+export function buildCatalogSelections(
+  catalog: ServiceCatalogGroup[],
+  savedServices: any[] = [],
+  servicesConfigured = true
+): CatalogServiceSelection[] {
+  const norm = (v = '') => v.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const activeSaved = servicesConfigured ? savedServices : [];
+  const items: CatalogServiceSelection[] = [];
+
+  catalog.forEach((group) => {
+    (group.services || []).forEach((svc, idx) => {
+      const savedMatch = activeSaved.find(
+        (s) =>
+          !s.isCustom &&
+          ((svc._id && s.serviceId && String(s.serviceId) === String(svc._id)) ||
+            norm(s.name) === norm(svc.name))
+      );
+      const baseNum = savedMatch ? Number(savedMatch.price) : Number(svc.price ?? 45);
+      const existingCc = savedMatch?.ccPricing || svc.ccPricing;
+      const ccEnabled = Boolean(existingCc?.enabled);
+      const ccPricing: ServiceCcPricing = ccEnabled
+        ? {
+            enabled: true,
+            up_to_1200: Number(existingCc.up_to_1200 ?? Math.round(baseNum * 0.85)),
+            '1201_to_1500': Number(existingCc['1201_to_1500'] ?? Math.round(baseNum * 0.92)),
+            '1501_to_2000': Number(existingCc['1501_to_2000'] ?? baseNum),
+            '2001_to_2400': Number(existingCc['2001_to_2400'] ?? Math.round(baseNum * 1.1)),
+            '2401_to_3500': Number(existingCc['2401_to_3500'] ?? Math.round(baseNum * 1.25)),
+            '3501_plus': Number(existingCc['3501_plus'] ?? Math.round(baseNum * 1.45)),
+          }
+        : buildScaledCcPricing(baseNum, false);
+
+      items.push({
+        id: String(svc._id || svc.id || `${group.id}_${idx}`),
+        serviceId: svc._id || svc.id,
+        name: svc.name,
+        category: group.name,
+        price: String(baseNum),
+        duration: String(Number(savedMatch?.duration) || svc.duration || 45),
+        description: svc.description || '',
+        icon: svc.icon || group.icon || 'wrench',
+        selected: Boolean(savedMatch && savedMatch.isActive !== false),
+        ccPricing,
+      });
+    });
+  });
+
+  return items;
+}
 
 export default function TieredPricingConfigurator({
+  garageId: propGarageId,
   pricing,
   onChange,
   onApplyStandardRates,
   isSaving = false,
   onSave,
   showSaveButton = false,
+  catalogGroups: propCatalogGroups,
+  catalogSelections: propCatalogSelections,
+  onCatalogSelectionsChange,
+  garageServices: propGarageServices,
+  onGarageServicesRefresh,
 }: TieredPricingConfiguratorProps) {
   const { theme, isDarkMode } = useAppTheme();
+  const {
+    user,
+    currentGarage,
+    garages,
+    fetchServiceCatalog,
+    addGarageService,
+    deleteGarageService,
+    fetchCurrentGarage,
+  } = useAppValues();
+
+  const targetGarageId =
+    propGarageId ||
+    currentGarage?.id ||
+    currentGarage?._id ||
+    user?.garageId ||
+    (garages[0]?._id || garages[0]?.id || '');
+
   // Logo brand blue (#012652) with high-contrast electric blue (#1677FF) on dark mode
   const LOGO_BLUE = isDarkMode ? '#1677FF' : '#012652';
   const [selectedBracket, setSelectedBracket] = useState<keyof GaragePricing['servicingTiers']>('1501_to_2000');
-  const [activeSection, setActiveSection] = useState<'tiers' | 'mot' | 'delivery' | 'labour_addons'>('tiers');
+  const [activeSection, setActiveSection] = useState<'tiers' | 'catalog' | 'custom' | 'mot' | 'delivery' | 'labour_addons'>('tiers');
 
-  // Custom Add-on Inline Form state
-  const [showAddAddon, setShowAddAddon] = useState(false);
-  const [newAddonName, setNewAddonName] = useState('');
-  const [newAddonPrice, setNewAddonPrice] = useState('');
-  const [newAddonDesc, setNewAddonDesc] = useState('');
+  // Dynamic Catalog state (API-driven from Super Admin)
+  const [internalCatalog, setInternalCatalog] = useState<ServiceCatalogGroup[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [internalSelections, setInternalSelections] = useState<CatalogServiceSelection[]>([]);
+  const [catalogCategoryFilter, setCatalogCategoryFilter] = useState<string>('All');
+  const [catalogSearch, setCatalogSearch] = useState<string>('');
+  const [expandedServiceIds, setExpandedServiceIds] = useState<Record<string, boolean>>({});
+
+  // Custom Service Submission Form state (requires Super Admin Approval)
+  const [showCustomForm, setShowCustomForm] = useState(false);
+  const [customName, setCustomName] = useState('');
+  const [customDesc, setCustomDesc] = useState('');
+  const [customDuration, setCustomDuration] = useState('60');
+  const [customBasePrice, setCustomBasePrice] = useState('');
+  const [customCcEnabled, setCustomCcEnabled] = useState(true);
+  const [customCcValues, setCustomCcValues] = useState<Record<string, string>>({
+    up_to_1200: '',
+    '1201_to_1500': '',
+    '1501_to_2000': '',
+    '2001_to_2400': '',
+    '2401_to_3500': '',
+    '3501_plus': '',
+  });
+  const [submittingCustom, setSubmittingCustom] = useState(false);
+  const [deletingCustomId, setDeletingCustomId] = useState<string | null>(null);
+
+  const effectiveCatalog = propCatalogGroups ?? internalCatalog;
+  const effectiveGarageServices = useMemo(() => {
+    if (Array.isArray(propGarageServices)) return propGarageServices;
+    const matchedGarage = garages.find((g: any) => String(g._id || g.id) === String(targetGarageId));
+    return (currentGarage?.services || matchedGarage?.services || []) as any[];
+  }, [propGarageServices, currentGarage?.services, garages, targetGarageId]);
+
+  const effectiveSelections = propCatalogSelections ?? internalSelections;
+  const updateSelections = useCallback(
+    (next: CatalogServiceSelection[]) => {
+      if (onCatalogSelectionsChange) {
+        onCatalogSelectionsChange(next);
+      } else {
+        setInternalSelections(next);
+      }
+    },
+    [onCatalogSelectionsChange]
+  );
+
+  // Load Super Admin catalog from API if not passed via props
+  useEffect(() => {
+    if (propCatalogGroups !== undefined) return;
+    let active = true;
+    setCatalogLoading(true);
+    fetchServiceCatalog()
+      .then((groups) => {
+        if (active) setInternalCatalog(groups || []);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setCatalogLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [propCatalogGroups, fetchServiceCatalog]);
+
+  // Initialize internal selections once catalog + garage services are available
+  const selectionsSeededRef = React.useRef(false);
+  useEffect(() => {
+    if (propCatalogSelections !== undefined) return;
+    if (effectiveCatalog.length > 0 && !selectionsSeededRef.current) {
+      selectionsSeededRef.current = true;
+      setInternalSelections(
+        buildCatalogSelections(
+          effectiveCatalog,
+          effectiveGarageServices,
+          Boolean(currentGarage?.servicesConfigured ?? true)
+        )
+      );
+    }
+  }, [propCatalogSelections, effectiveCatalog, effectiveGarageServices, currentGarage?.servicesConfigured]);
 
   const tiers = pricing.servicingTiers || DEFAULT_UK_BENCHMARK_PRICING.servicingTiers;
   const currentTier = tiers[selectedBracket] || { interim: 118, full: 136, major: 149, oilChange: 89 };
@@ -212,10 +385,8 @@ export default function TieredPricingConfigurator({
     });
   };
 
-  // Custom Products management
-  const customProducts = Array.isArray(pricing.customProducts) && pricing.customProducts.length > 0
-    ? pricing.customProducts
-    : DEFAULT_SAMPLE_ADDONS;
+  // Legacy Custom Add-ons (strictly no hardcoded fake fallback)
+  const customProducts = Array.isArray(pricing.customProducts) ? pricing.customProducts : [];
 
   const handleToggleCustomProduct = (index: number, enabled: boolean) => {
     const list = [...customProducts];
@@ -230,26 +401,199 @@ export default function TieredPricingConfigurator({
     onChange({ ...pricing, customProducts: list });
   };
 
-  const handleCreateCustomProduct = () => {
-    if (!newAddonName.trim()) {
-      Alert.alert('Required', 'Please enter a name for the workshop product.');
+  // Catalog Services Selection & Per-Service CC Pricing Handlers
+  const catalogCategoryNames = useMemo(() => {
+    const names = Array.from(new Set(effectiveSelections.map((s) => s.category).filter(Boolean)));
+    return ['All', ...names];
+  }, [effectiveSelections]);
+
+  const filteredCatalogSelections = useMemo(() => {
+    const q = catalogSearch.trim().toLowerCase();
+    return effectiveSelections.filter((item) => {
+      if (catalogCategoryFilter !== 'All' && item.category !== catalogCategoryFilter) return false;
+      if (q && !item.name.toLowerCase().includes(q) && !item.category.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [effectiveSelections, catalogCategoryFilter, catalogSearch]);
+
+  const selectedCatalogCount = useMemo(
+    () => effectiveSelections.filter((s) => s.selected).length,
+    [effectiveSelections]
+  );
+
+  const handleToggleCatalogItem = (id: string) => {
+    updateSelections(
+      effectiveSelections.map((item) => (item.id === id ? { ...item, selected: !item.selected } : item))
+    );
+  };
+
+  const handleUpdateCatalogField = (id: string, field: 'price' | 'duration', rawVal: string) => {
+    const clean = rawVal.replace(/[^0-9.]/g, '');
+    updateSelections(
+      effectiveSelections.map((item) => {
+        if (item.id !== id) return item;
+        if (field === 'price' && item.ccPricing.enabled) {
+          return {
+            ...item,
+            price: clean,
+            ccPricing: { ...item.ccPricing, '1501_to_2000': parseFloat(clean) || 0 },
+          };
+        }
+        return { ...item, [field]: clean };
+      })
+    );
+  };
+
+  const handleToggleServiceCc = (id: string, enabled: boolean) => {
+    updateSelections(
+      effectiveSelections.map((item) => {
+        if (item.id !== id) return item;
+        const base = parseFloat(item.price) || 45;
+        const hasValues = CC_BRACKET_META.some((b) => item.ccPricing?.[b.key] !== undefined);
+        const nextCc = enabled
+          ? hasValues
+            ? { ...item.ccPricing, enabled: true }
+            : buildScaledCcPricing(base, true)
+          : { ...item.ccPricing, enabled: false };
+        return { ...item, ccPricing: nextCc };
+      })
+    );
+    if (enabled) {
+      setExpandedServiceIds((prev) => ({ ...prev, [id]: true }));
+    }
+  };
+
+  const handleUpdateServiceCcPrice = (id: string, bracketKey: keyof GaragePricing['servicingTiers'], rawVal: string) => {
+    const clean = rawVal.replace(/[^0-9.]/g, '');
+    const num = parseFloat(clean);
+    updateSelections(
+      effectiveSelections.map((item) => {
+        if (item.id !== id) return item;
+        const nextCc = {
+          ...item.ccPricing,
+          enabled: true,
+          [bracketKey]: isNaN(num) ? 0 : num,
+        };
+        return {
+          ...item,
+          price: bracketKey === '1501_to_2000' ? String(isNaN(num) ? 0 : num) : item.price,
+          ccPricing: nextCc,
+        };
+      })
+    );
+  };
+
+  const handleAutoScaleServiceCc = (id: string) => {
+    updateSelections(
+      effectiveSelections.map((item) => {
+        if (item.id !== id) return item;
+        const base = parseFloat(item.price) || 45;
+        return { ...item, ccPricing: buildScaledCcPricing(base, true) };
+      })
+    );
+  };
+
+  // Garage Custom Services (Super Admin Approval)
+  const garageCustomServices = useMemo(
+    () => (Array.isArray(effectiveGarageServices) ? effectiveGarageServices.filter((s: any) => s && s.isCustom) : []),
+    [effectiveGarageServices]
+  );
+
+  const handleAutoScaleCustomForm = (overrideBase?: string) => {
+    const base = parseFloat(overrideBase !== undefined ? overrideBase : customBasePrice) || 45;
+    const scaled = buildScaledCcPricing(base, true);
+    setCustomCcValues({
+      up_to_1200: String(scaled.up_to_1200 ?? ''),
+      '1201_to_1500': String(scaled['1201_to_1500'] ?? ''),
+      '1501_to_2000': String(scaled['1501_to_2000'] ?? ''),
+      '2001_to_2400': String(scaled['2001_to_2400'] ?? ''),
+      '2401_to_3500': String(scaled['2401_to_3500'] ?? ''),
+      '3501_plus': String(scaled['3501_plus'] ?? ''),
+    });
+  };
+
+  const handleSubmitCustomServiceForApproval = async () => {
+    const cleanName = customName.trim();
+    if (!cleanName || cleanName.length < 2) {
+      Alert.alert('Required', 'Please enter a service name (minimum 2 characters).');
       return;
     }
-    const priceNum = parseFloat(newAddonPrice) || 50;
-    const item = {
-      name: newAddonName.trim(),
-      price: priceNum,
-      description: newAddonDesc.trim() || `${newAddonName.trim()} service at our workshop`,
-      enabled: true,
-    };
-    onChange({
-      ...pricing,
-      customProducts: [...customProducts, item],
-    });
-    setNewAddonName('');
-    setNewAddonPrice('');
-    setNewAddonDesc('');
-    setShowAddAddon(false);
+    const baseNum = parseFloat(customBasePrice);
+    if (isNaN(baseNum) || baseNum < 0) {
+      Alert.alert('Required', 'Please enter a valid base price in GBP.');
+      return;
+    }
+    const durNum = parseInt(customDuration, 10) || 60;
+    if (!targetGarageId) {
+      Alert.alert('Error', 'No garage identified.');
+      return;
+    }
+
+    const ccPricingPayload: ServiceCcPricing = customCcEnabled
+      ? {
+          enabled: true,
+          up_to_1200: parseFloat(customCcValues.up_to_1200) || Math.round(baseNum * 0.85),
+          '1201_to_1500': parseFloat(customCcValues['1201_to_1500']) || Math.round(baseNum * 0.92),
+          '1501_to_2000': parseFloat(customCcValues['1501_to_2000']) || baseNum,
+          '2001_to_2400': parseFloat(customCcValues['2001_to_2400']) || Math.round(baseNum * 1.1),
+          '2401_to_3500': parseFloat(customCcValues['2401_to_3500']) || Math.round(baseNum * 1.25),
+          '3501_plus': parseFloat(customCcValues['3501_plus']) || Math.round(baseNum * 1.45),
+        }
+      : { enabled: false };
+
+    setSubmittingCustom(true);
+    try {
+      await addGarageService(targetGarageId, {
+        name: cleanName,
+        category: 'Custom',
+        isCustom: true,
+        price: ccPricingPayload.enabled && ccPricingPayload['1501_to_2000'] !== undefined ? ccPricingPayload['1501_to_2000'] : baseNum,
+        duration: durNum,
+        description: customDesc.trim() || `${cleanName} specialist workshop service`,
+        ccPricing: ccPricingPayload,
+      });
+      await (onGarageServicesRefresh ? onGarageServicesRefresh() : fetchCurrentGarage());
+      setCustomName('');
+      setCustomDesc('');
+      setCustomBasePrice('');
+      setCustomDuration('60');
+      setShowCustomForm(false);
+      Alert.alert(
+        'Submitted for Approval!',
+        `"${cleanName}" has been sent to Super Admin for verification. Once approved, it will go live for customers under the Custom category.`
+      );
+    } catch (err: any) {
+      Alert.alert('Error', err?.message || 'Failed to submit custom service.');
+    } finally {
+      setSubmittingCustom(false);
+    }
+  };
+
+  const handleDeleteGarageCustomService = (svc: any) => {
+    const sId = svc._id || svc.id;
+    if (!sId || !targetGarageId) return;
+    Alert.alert(
+      'Delete Custom Service?',
+      `Remove "${svc.name}" from your workshop?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setDeletingCustomId(sId);
+            try {
+              await deleteGarageService(targetGarageId, sId);
+              await (onGarageServicesRefresh ? onGarageServicesRefresh() : fetchCurrentGarage());
+            } catch (err: any) {
+              Alert.alert('Error', err?.message || 'Failed to delete custom service.');
+            } finally {
+              setDeletingCustomId(null);
+            }
+          },
+        },
+      ]
+    );
   };
 
   const mot = pricing.mot || DEFAULT_UK_BENCHMARK_PRICING.mot!;
@@ -327,6 +671,58 @@ export default function TieredPricingConfigurator({
           <TouchableOpacity
             style={[
               styles.subTabPill,
+              activeSection === 'catalog'
+                ? { backgroundColor: LOGO_BLUE, borderColor: LOGO_BLUE }
+                : { backgroundColor: theme.colors.card, borderColor: theme.colors.border },
+            ]}
+            onPress={() => setActiveSection('catalog')}
+            activeOpacity={0.7}
+          >
+            <MaterialCommunityIcons
+              name="tag-multiple"
+              size={15}
+              color={activeSection === 'catalog' ? '#FFFFFF' : theme.colors.placeholder}
+              style={{ marginRight: 6 }}
+            />
+            <Text
+              style={[
+                styles.subTabText,
+                { color: activeSection === 'catalog' ? '#FFFFFF' : theme.colors.text },
+              ]}
+            >
+              Catalog Services ({selectedCatalogCount})
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.subTabPill,
+              activeSection === 'custom'
+                ? { backgroundColor: LOGO_BLUE, borderColor: LOGO_BLUE }
+                : { backgroundColor: theme.colors.card, borderColor: theme.colors.border },
+            ]}
+            onPress={() => setActiveSection('custom')}
+            activeOpacity={0.7}
+          >
+            <MaterialCommunityIcons
+              name="star-plus-outline"
+              size={15}
+              color={activeSection === 'custom' ? '#FFFFFF' : theme.colors.placeholder}
+              style={{ marginRight: 6 }}
+            />
+            <Text
+              style={[
+                styles.subTabText,
+                { color: activeSection === 'custom' ? '#FFFFFF' : theme.colors.text },
+              ]}
+            >
+              Custom ({garageCustomServices.length})
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.subTabPill,
               activeSection === 'mot'
                 ? { backgroundColor: LOGO_BLUE, borderColor: LOGO_BLUE }
                 : { backgroundColor: theme.colors.card, borderColor: theme.colors.border },
@@ -398,7 +794,7 @@ export default function TieredPricingConfigurator({
                 { color: activeSection === 'labour_addons' ? '#FFFFFF' : theme.colors.text },
               ]}
             >
-              Labour & Add-ons
+              Labour Rates
             </Text>
           </TouchableOpacity>
         </ScrollView>
@@ -830,11 +1226,12 @@ export default function TieredPricingConfigurator({
       )}
 
       {/* ══════════════════════════════════════════════════════════════════
-          SECTION 3: DELIVERY & MOBILITY OPTIONS
+          SECTION 3: DELIVERY & MOBILITY OPTIONS (COMING SOON OVERLAY)
           ══════════════════════════════════════════════════════════════════ */}
       {activeSection === 'delivery' && (
-        <View style={styles.sectionWrap}>
-          {/* Customer Drop-off */}
+        <View style={styles.comingSoonWrapper}>
+          <View style={[styles.sectionWrap, { opacity: 0.16 }]} pointerEvents="none">
+            {/* Customer Drop-off */}
           <View style={[styles.contentCard, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
             <View style={styles.cardHeaderBox}>
               <View style={[styles.sectionIconWrap, { backgroundColor: theme.colors.primary + '18' }]}>
@@ -984,11 +1381,469 @@ export default function TieredPricingConfigurator({
               </View>
             )}
           </View>
+          </View>
+
+          {/* Frosted Blurred Overlay with Coming Soon Message */}
+          <View
+            style={[
+              styles.comingSoonOverlay,
+              { backgroundColor: isDarkMode ? 'rgba(11, 25, 44, 0.78)' : 'rgba(248, 250, 252, 0.82)' },
+            ]}
+          >
+            <View
+              style={[
+                styles.comingSoonCard,
+                {
+                  backgroundColor: isDarkMode ? 'rgba(30, 41, 59, 0.96)' : 'rgba(255, 255, 255, 0.96)',
+                  borderColor: theme.colors.border,
+                },
+              ]}
+            >
+              <View style={[styles.comingSoonIconCircle, { backgroundColor: '#1677FF18' }]}>
+                <MaterialCommunityIcons name="truck-delivery-outline" size={28} color="#1677FF" />
+              </View>
+              <View style={styles.comingSoonPill}>
+                <MaterialCommunityIcons name="clock-outline" size={12} color="#1677FF" style={{ marginRight: 4 }} />
+                <Text style={styles.comingSoonPillText}>COMING SOON</Text>
+              </View>
+              <Text style={[styles.comingSoonTitle, { color: theme.colors.text }]}>
+                This feature coming soon
+              </Text>
+              <Text style={[styles.comingSoonSubtitle, { color: theme.colors.placeholder }]}>
+                Collection & Delivery and Courtesy Car options are launching soon.
+              </Text>
+            </View>
+          </View>
         </View>
       )}
 
       {/* ══════════════════════════════════════════════════════════════════
-          SECTION 4: LABOUR RATES & CUSTOM WORKSHOP PRODUCTS
+          SECTION 1B: SUPER ADMIN CATALOG SERVICES (WITH 6-TIER CC RATES)
+          ══════════════════════════════════════════════════════════════════ */}
+      {activeSection === 'catalog' && (
+        <View style={styles.sectionWrap}>
+          <View style={[styles.contentCard, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
+            <View style={styles.cardHeaderBox}>
+              <View style={[styles.sectionIconWrap, { backgroundColor: theme.colors.primary + '18' }]}>
+                <MaterialCommunityIcons name="tag-multiple" size={22} color={theme.colors.primary} />
+              </View>
+              <View style={{ flex: 1, marginLeft: 10 }}>
+                <Text style={[styles.cardHeaderTitle, { color: theme.colors.text }]}>Platform Catalog Services</Text>
+                <Text style={[styles.cardHeaderSub, { color: theme.colors.placeholder }]}>
+                  Select services created by Super Admin (e.g. Engine Cleaning) and configure flat or 6-tier engine CC pricing.
+                </Text>
+              </View>
+            </View>
+
+            {/* Search Input */}
+            <View style={[styles.catalogSearchBar, { backgroundColor: isDarkMode ? '#1E293B' : '#F8FAFC', borderColor: theme.colors.border }]}>
+              <MaterialCommunityIcons name="magnify" size={18} color={theme.colors.placeholder} style={{ marginRight: 6 }} />
+              <TextInput
+                style={[styles.catalogSearchInput, { color: theme.colors.text }]}
+                placeholder="Search catalog services..."
+                placeholderTextColor={theme.colors.placeholder}
+                value={catalogSearch}
+                onChangeText={setCatalogSearch}
+              />
+              {catalogSearch.length > 0 && (
+                <TouchableOpacity onPress={() => setCatalogSearch('')}>
+                  <MaterialCommunityIcons name="close-circle" size={16} color={theme.colors.placeholder} />
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {/* Category Filter Pills */}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 10, gap: 6 }}>
+              {catalogCategoryNames.map((catName) => {
+                const isSel = catalogCategoryFilter === catName;
+                return (
+                  <TouchableOpacity
+                    key={catName}
+                    onPress={() => setCatalogCategoryFilter(catName)}
+                    style={[
+                      styles.catFilterChip,
+                      {
+                        backgroundColor: isSel ? LOGO_BLUE : (isDarkMode ? '#1E293B' : '#F1F5F9'),
+                        borderColor: isSel ? LOGO_BLUE : theme.colors.border,
+                      },
+                    ]}
+                  >
+                    <Text style={{ fontSize: 11, fontFamily: fonts.bold, color: isSel ? '#FFFFFF' : theme.colors.text }}>
+                      {catName}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            {catalogLoading ? (
+              <View style={{ paddingVertical: 24, alignItems: 'center' }}>
+                <ActivityIndicator size="small" color={theme.colors.primary} />
+                <Text style={{ marginTop: 8, fontSize: 12, color: theme.colors.placeholder, fontFamily: fonts.regular }}>
+                  Loading Super Admin service catalog...
+                </Text>
+              </View>
+            ) : filteredCatalogSelections.length === 0 ? (
+              <View style={{ paddingVertical: 20, alignItems: 'center' }}>
+                <MaterialCommunityIcons name="toolbox-outline" size={32} color={theme.colors.placeholder} />
+                <Text style={{ marginTop: 6, fontSize: 12.5, color: theme.colors.placeholder, fontFamily: fonts.medium, textAlign: 'center' }}>
+                  No platform catalog services found in "{catalogCategoryFilter}".
+                </Text>
+              </View>
+            ) : (
+              <View style={{ gap: 10 }}>
+                {filteredCatalogSelections.map((svc) => {
+                  const isExpanded = Boolean(expandedServiceIds[svc.id]);
+                  const ccOn = Boolean(svc.ccPricing?.enabled);
+                  return (
+                    <View
+                      key={svc.id}
+                      style={[
+                        styles.catalogSvcCard,
+                        {
+                          backgroundColor: isDarkMode ? '#1E293B' : '#F8FAFC',
+                          borderColor: svc.selected ? LOGO_BLUE : theme.colors.border,
+                        },
+                      ]}
+                    >
+                      <View style={styles.catalogSvcTop}>
+                        <TouchableOpacity
+                          style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}
+                          onPress={() => handleToggleCatalogItem(svc.id)}
+                          activeOpacity={0.75}
+                        >
+                          <MaterialCommunityIcons
+                            name={svc.selected ? 'checkbox-marked' : 'checkbox-blank-outline'}
+                            size={22}
+                            color={svc.selected ? LOGO_BLUE : theme.colors.placeholder}
+                            style={{ marginRight: 8 }}
+                          />
+                          <View style={{ flex: 1 }}>
+                            <Text style={[styles.catalogSvcName, { color: theme.colors.text }]}>{svc.name}</Text>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                              <View style={[styles.catBadgePill, { backgroundColor: theme.colors.primary + '15' }]}>
+                                <Text style={[styles.catBadgeText, { color: theme.colors.primary }]}>{svc.category}</Text>
+                              </View>
+                              {ccOn && svc.selected && (
+                                <View style={[styles.catBadgePill, { backgroundColor: '#10B98118' }]}>
+                                  <Text style={[styles.catBadgeText, { color: '#059669' }]}>6 CC Rates</Text>
+                                </View>
+                              )}
+                            </View>
+                          </View>
+                        </TouchableOpacity>
+                      </View>
+
+                      {svc.selected && (
+                        <View style={[styles.catalogSvcBody, { borderTopColor: theme.colors.border }]}>
+                          <View style={styles.inlineFormRow}>
+                            <View style={{ flex: 1 }}>
+                              <Text style={[styles.miniFieldLabel, { color: theme.colors.placeholder }]}>
+                                {ccOn ? 'Std 1.6L Rate (£)' : 'Flat Price (£)'}
+                              </Text>
+                              <TextInput
+                                style={[styles.addonInput, { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}
+                                keyboardType="decimal-pad"
+                                value={svc.price}
+                                onChangeText={(val) => handleUpdateCatalogField(svc.id, 'price', val)}
+                                placeholder="45"
+                                placeholderTextColor={theme.colors.placeholder}
+                              />
+                            </View>
+                            <View style={{ width: 95 }}>
+                              <Text style={[styles.miniFieldLabel, { color: theme.colors.placeholder }]}>Duration (min)</Text>
+                              <TextInput
+                                style={[styles.addonInput, { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}
+                                keyboardType="number-pad"
+                                value={svc.duration}
+                                onChangeText={(val) => handleUpdateCatalogField(svc.id, 'duration', val)}
+                                placeholder="45"
+                                placeholderTextColor={theme.colors.placeholder}
+                              />
+                            </View>
+                          </View>
+
+                          {/* Per-Service CC Matrix Toggle */}
+                          <View style={styles.ccToggleRow}>
+                            <View style={{ flex: 1 }}>
+                              <Text style={{ fontSize: 11.5, fontFamily: fonts.bold, color: theme.colors.text }}>
+                                Price by Engine CC (6 Brackets)
+                              </Text>
+                              <Text style={{ fontSize: 10, fontFamily: fonts.regular, color: theme.colors.placeholder }}>
+                                Set different rates from 0-1200cc up to 3501cc+
+                              </Text>
+                            </View>
+                            <Switch
+                              value={ccOn}
+                              onValueChange={(val) => handleToggleServiceCc(svc.id, val)}
+                              trackColor={{ false: '#CBD5E1', true: '#10B981' }}
+                              thumbColor="#FFFFFF"
+                            />
+                          </View>
+
+                          {ccOn && (
+                            <View style={{ marginTop: 8 }}>
+                              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                                <TouchableOpacity
+                                  onPress={() => setExpandedServiceIds((p) => ({ ...p, [svc.id]: !isExpanded }))}
+                                  style={{ flexDirection: 'row', alignItems: 'center' }}
+                                >
+                                  <MaterialCommunityIcons
+                                    name={isExpanded ? 'chevron-up' : 'chevron-down'}
+                                    size={16}
+                                    color={theme.colors.primary}
+                                  />
+                                  <Text style={{ fontSize: 11, fontFamily: fonts.bold, color: theme.colors.primary, marginLeft: 3 }}>
+                                    {isExpanded ? 'Hide CC Matrix' : 'Edit 6 CC Bracket Rates'}
+                                  </Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity onPress={() => handleAutoScaleServiceCc(svc.id)}>
+                                  <Text style={{ fontSize: 10.5, fontFamily: fonts.bold, color: '#059669' }}>
+                                    ⚡ Auto-scale from £{svc.price || '45'}
+                                  </Text>
+                                </TouchableOpacity>
+                              </View>
+
+                              {isExpanded && (
+                                <View style={styles.ccMatrixGrid}>
+                                  {CC_BRACKET_META.map((b) => (
+                                    <View key={b.key} style={[styles.ccGridCell, { borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}>
+                                      <Text style={[styles.ccGridLabel, { color: theme.colors.placeholder }]} numberOfLines={1}>
+                                        {b.label}
+                                      </Text>
+                                      <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2 }}>
+                                        <Text style={{ fontSize: 11.5, fontFamily: fonts.bold, color: theme.colors.primary, marginRight: 2 }}>£</Text>
+                                        <TextInput
+                                          style={[styles.ccGridInput, { color: theme.colors.text }]}
+                                          keyboardType="decimal-pad"
+                                          value={String(svc.ccPricing?.[b.key] ?? '')}
+                                          onChangeText={(val) => handleUpdateServiceCcPrice(svc.id, b.key, val)}
+                                          placeholder="0"
+                                          placeholderTextColor={theme.colors.placeholder}
+                                        />
+                                      </View>
+                                    </View>
+                                  ))}
+                                </View>
+                              )}
+                            </View>
+                          )}
+                        </View>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+        </View>
+      )}
+
+      {/* ══════════════════════════════════════════════════════════════════
+          SECTION 1C: GARAGE CUSTOM SERVICES (SUPER ADMIN APPROVAL + CC)
+          ══════════════════════════════════════════════════════════════════ */}
+      {activeSection === 'custom' && (
+        <View style={styles.sectionWrap}>
+          <View style={[styles.contentCard, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
+            <View style={styles.addonsHeaderRow}>
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <Text style={[styles.cardHeaderTitle, { color: theme.colors.text }]}>Custom Services (Approval)</Text>
+                <Text style={[styles.cardHeaderSub, { color: theme.colors.placeholder }]}>
+                  Propose bespoke workshop services with CC rates. Approved items appear to customers under the Custom category.
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={[styles.addAddonBtn, { backgroundColor: LOGO_BLUE }]}
+                onPress={() => setShowCustomForm(!showCustomForm)}
+                activeOpacity={0.8}
+              >
+                <MaterialCommunityIcons name={showCustomForm ? 'close' : 'plus'} size={15} color="#FFFFFF" style={{ marginRight: 3 }} />
+                <Text style={styles.addAddonBtnText}>{showCustomForm ? 'Cancel' : 'Propose'}</Text>
+              </TouchableOpacity>
+            </View>
+
+            {showCustomForm && (
+              <View style={[styles.inlineAddonForm, { backgroundColor: isDarkMode ? '#1E293B' : '#F1F5F9', borderColor: theme.colors.border }]}>
+                <Text style={[styles.formSubHeader, { color: theme.colors.text }]}>Submit Custom Service for Super Admin Approval</Text>
+                <TextInput
+                  style={[styles.addonInput, { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}
+                  placeholder="Service Name (e.g. Hybrid Battery Conditioning)"
+                  placeholderTextColor={theme.colors.placeholder}
+                  value={customName}
+                  onChangeText={setCustomName}
+                />
+                <View style={styles.inlineFormRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.miniFieldLabel, { color: theme.colors.placeholder }]}>Base 1.6L Price (£)</Text>
+                    <TextInput
+                      style={[styles.addonInput, { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}
+                      placeholder="95"
+                      placeholderTextColor={theme.colors.placeholder}
+                      keyboardType="decimal-pad"
+                      value={customBasePrice}
+                      onChangeText={(val) => {
+                        setCustomBasePrice(val);
+                        if (customCcEnabled && val) handleAutoScaleCustomForm(val);
+                      }}
+                    />
+                  </View>
+                  <View style={{ width: 95 }}>
+                    <Text style={[styles.miniFieldLabel, { color: theme.colors.placeholder }]}>Duration (min)</Text>
+                    <TextInput
+                      style={[styles.addonInput, { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}
+                      placeholder="60"
+                      placeholderTextColor={theme.colors.placeholder}
+                      keyboardType="number-pad"
+                      value={customDuration}
+                      onChangeText={setCustomDuration}
+                    />
+                  </View>
+                </View>
+                <TextInput
+                  style={[styles.addonInput, { marginTop: 8, color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}
+                  placeholder="Short Description for Customers"
+                  placeholderTextColor={theme.colors.placeholder}
+                  value={customDesc}
+                  onChangeText={setCustomDesc}
+                />
+
+                <View style={styles.ccToggleRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 11.5, fontFamily: fonts.bold, color: theme.colors.text }}>
+                      Set 6-Tier Engine CC Rates
+                    </Text>
+                    <Text style={{ fontSize: 10, fontFamily: fonts.regular, color: theme.colors.placeholder }}>
+                      Price scales automatically across 0-1200cc to 3501cc+
+                    </Text>
+                  </View>
+                  <Switch
+                    value={customCcEnabled}
+                    onValueChange={(val) => {
+                      setCustomCcEnabled(val);
+                      if (val) handleAutoScaleCustomForm();
+                    }}
+                    trackColor={{ false: '#CBD5E1', true: '#10B981' }}
+                    thumbColor="#FFFFFF"
+                  />
+                </View>
+
+                {customCcEnabled && (
+                  <View style={{ marginTop: 8 }}>
+                    <View style={styles.ccMatrixGrid}>
+                      {CC_BRACKET_META.map((b) => (
+                        <View key={b.key} style={[styles.ccGridCell, { borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}>
+                          <Text style={[styles.ccGridLabel, { color: theme.colors.placeholder }]} numberOfLines={1}>
+                            {b.label}
+                          </Text>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2 }}>
+                            <Text style={{ fontSize: 11.5, fontFamily: fonts.bold, color: theme.colors.primary, marginRight: 2 }}>£</Text>
+                            <TextInput
+                              style={[styles.ccGridInput, { color: theme.colors.text }]}
+                              keyboardType="decimal-pad"
+                              value={customCcValues[b.key] || ''}
+                              onChangeText={(val) => setCustomCcValues((prev) => ({ ...prev, [b.key]: val.replace(/[^0-9.]/g, '') }))}
+                              placeholder="0"
+                              placeholderTextColor={theme.colors.placeholder}
+                            />
+                          </View>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                )}
+
+                <TouchableOpacity
+                  style={[styles.submitAddonBtn, { backgroundColor: LOGO_BLUE, marginTop: 10 }]}
+                  onPress={handleSubmitCustomServiceForApproval}
+                  disabled={submittingCustom}
+                  activeOpacity={0.8}
+                >
+                  {submittingCustom ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.submitAddonBtnText}>Submit for Super Admin Approval</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {/* Existing Garage Custom Services List */}
+            {garageCustomServices.length === 0 ? (
+              <View style={{ paddingVertical: 18, alignItems: 'center' }}>
+                <MaterialCommunityIcons name="star-outline" size={30} color={theme.colors.placeholder} />
+                <Text style={{ marginTop: 6, fontSize: 12, color: theme.colors.placeholder, fontFamily: fonts.medium, textAlign: 'center' }}>
+                  No custom services proposed yet. Tap "Propose" to request a custom service under the Custom category.
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.addonItemsList}>
+                {garageCustomServices.map((svc: any, idx: number) => {
+                  const sId = svc._id || svc.id || `custom_${idx}`;
+                  const statusStr = svc.status || 'Pending';
+                  const badgeBg = statusStr === 'Approved' ? '#ECFDF5' : statusStr === 'Rejected' ? '#FEF2F2' : '#FFFBEB';
+                  const badgeColor = statusStr === 'Approved' ? '#059669' : statusStr === 'Rejected' ? '#DC2626' : '#D97706';
+                  const ccPrices = svc.ccPricing?.enabled
+                    ? CC_BRACKET_META.map((b) => Number(svc.ccPricing[b.key])).filter((v) => !isNaN(v) && v > 0)
+                    : [];
+                  const priceLabel = ccPrices.length > 0
+                    ? `£${Math.min(...ccPrices)}–£${Math.max(...ccPrices)} (CC)`
+                    : `£${Number(svc.price || 0).toFixed(2)}`;
+
+                  return (
+                    <View
+                      key={sId}
+                      style={[
+                        styles.addonItemCard,
+                        { backgroundColor: isDarkMode ? '#1E293B' : '#F8FAFC', borderColor: theme.colors.border },
+                      ]}
+                    >
+                      <View style={styles.addonItemMain}>
+                        <View style={styles.addonItemTitleRow}>
+                          <Text style={[styles.addonItemName, { color: theme.colors.text }]} numberOfLines={1}>
+                            {svc.name}
+                          </Text>
+                          <Text style={[styles.addonItemPriceTag, { color: theme.colors.primary }]}>
+                            {priceLabel}
+                          </Text>
+                        </View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                          <View style={[styles.catBadgePill, { backgroundColor: badgeBg }]}>
+                            <Text style={[styles.catBadgeText, { color: badgeColor }]}>
+                              {statusStr === 'Approved' ? 'Approved & Live (Custom)' : statusStr === 'Rejected' ? 'Rejected' : 'Pending Super Admin'}
+                            </Text>
+                          </View>
+                          <Text style={{ fontSize: 10, color: theme.colors.placeholder }}>{svc.duration || 60} mins</Text>
+                        </View>
+                        {svc.status === 'Rejected' && svc.rejectionReason ? (
+                          <Text style={{ fontSize: 10.5, color: '#DC2626', marginTop: 4, fontFamily: fonts.medium }}>
+                            Reason: {svc.rejectionReason}
+                          </Text>
+                        ) : null}
+                      </View>
+
+                      <TouchableOpacity
+                        onPress={() => handleDeleteGarageCustomService(svc)}
+                        disabled={deletingCustomId === sId}
+                        style={styles.deleteAddonBtn}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        {deletingCustomId === sId ? (
+                          <ActivityIndicator size="small" color="#EF4444" />
+                        ) : (
+                          <MaterialCommunityIcons name="delete-outline" size={18} color="#EF4444" />
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+        </View>
+      )}
+
+      {/* ══════════════════════════════════════════════════════════════════
+          SECTION 4: LABOUR RATES
           ══════════════════════════════════════════════════════════════════ */}
       {activeSection === 'labour_addons' && (
         <View style={styles.sectionWrap}>
@@ -1053,120 +1908,47 @@ export default function TieredPricingConfigurator({
             </View>
           </View>
 
-          {/* Custom Workshop Add-ons Card */}
-          <View style={[styles.contentCard, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
-            <View style={styles.addonsHeaderRow}>
-              <View style={{ flex: 1, marginRight: 8 }}>
-                <Text style={[styles.cardHeaderTitle, { color: theme.colors.text }]}>Custom Workshop Add-ons</Text>
-                <Text style={[styles.cardHeaderSub, { color: theme.colors.placeholder }]}>
-                  Fixed-rate bespoke upsells offered to customers alongside servicing.
-                </Text>
-              </View>
-              <TouchableOpacity
-                style={[styles.addAddonBtn, { backgroundColor: LOGO_BLUE }]}
-                onPress={() => setShowAddAddon(!showAddAddon)}
-                activeOpacity={0.8}
-              >
-                <MaterialCommunityIcons name={showAddAddon ? 'close' : 'plus'} size={15} color="#FFFFFF" style={{ marginRight: 3 }} />
-                <Text style={styles.addAddonBtnText}>{showAddAddon ? 'Cancel' : 'Add Item'}</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Inline Add Item Form */}
-            {showAddAddon && (
-              <View style={[styles.inlineAddonForm, { backgroundColor: isDarkMode ? '#1E293B' : '#F1F5F9', borderColor: theme.colors.border }]}>
-                <Text style={[styles.formSubHeader, { color: theme.colors.text }]}>New Custom Upsell Item</Text>
-                <TextInput
-                  style={[styles.addonInput, { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}
-                  placeholder="Item Name (e.g. Wheel Alignment, DPF Clean)"
-                  placeholderTextColor={theme.colors.placeholder}
-                  value={newAddonName}
-                  onChangeText={setNewAddonName}
-                />
-                <View style={styles.inlineFormRow}>
-                  <View style={[styles.addonInputWrap, { width: 100 }]}>
-                    <TextInput
-                      style={[styles.addonInput, { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}
-                      placeholder="Rate (£)"
-                      placeholderTextColor={theme.colors.placeholder}
-                      keyboardType="decimal-pad"
-                      value={newAddonPrice}
-                      onChangeText={setNewAddonPrice}
-                    />
-                  </View>
-                  <View style={[styles.addonInputWrap, { flex: 1 }]}>
-                    <TextInput
-                      style={[styles.addonInput, { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}
-                      placeholder="Short Description"
-                      placeholderTextColor={theme.colors.placeholder}
-                      value={newAddonDesc}
-                      onChangeText={setNewAddonDesc}
-                    />
-                  </View>
-                </View>
-                <TouchableOpacity
-                  style={[styles.submitAddonBtn, { backgroundColor: LOGO_BLUE }]}
-                  onPress={handleCreateCustomProduct}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.submitAddonBtnText}>Add Product to Workshop</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {/* Products List */}
-            <View style={styles.addonItemsList}>
-              {customProducts.map((prod: any, idx: number) => {
-                const isEnabled = prod.enabled !== false;
-                return (
-                  <View
-                    key={prod.name || idx}
-                    style={[
-                      styles.addonItemCard,
-                      {
-                        backgroundColor: isDarkMode ? '#1E293B' : '#F8FAFC',
-                        borderColor: isEnabled ? theme.colors.border : theme.colors.border + '50',
-                        opacity: isEnabled ? 1 : 0.6,
-                      },
-                    ]}
-                  >
-                    <View style={styles.addonItemMain}>
-                      <View style={styles.addonItemTitleRow}>
-                        <Text style={[styles.addonItemName, { color: theme.colors.text }]} numberOfLines={1}>
-                          {prod.name}
-                        </Text>
-                        <Text style={[styles.addonItemPriceTag, { color: theme.colors.primary }]}>
-                          £{Number(prod.price || 0).toFixed(2)}
-                        </Text>
+          {customProducts.length > 0 && (
+            <View style={[styles.contentCard, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
+              <Text style={[styles.cardHeaderTitle, { color: theme.colors.text, marginBottom: 6 }]}>Legacy Workshop Add-ons</Text>
+              <View style={styles.addonItemsList}>
+                {customProducts.map((prod: any, idx: number) => {
+                  const isEnabled = prod.enabled !== false;
+                  return (
+                    <View
+                      key={prod.name || idx}
+                      style={[
+                        styles.addonItemCard,
+                        { backgroundColor: isDarkMode ? '#1E293B' : '#F8FAFC', borderColor: theme.colors.border, opacity: isEnabled ? 1 : 0.6 },
+                      ]}
+                    >
+                      <View style={styles.addonItemMain}>
+                        <View style={styles.addonItemTitleRow}>
+                          <Text style={[styles.addonItemName, { color: theme.colors.text }]} numberOfLines={1}>
+                            {prod.name}
+                          </Text>
+                          <Text style={[styles.addonItemPriceTag, { color: theme.colors.primary }]}>
+                            £{Number(prod.price || 0).toFixed(2)}
+                          </Text>
+                        </View>
                       </View>
-                      {prod.description ? (
-                        <Text style={[styles.addonItemDesc, { color: theme.colors.placeholder }]} numberOfLines={2}>
-                          {prod.description}
-                        </Text>
-                      ) : null}
+                      <View style={styles.addonItemActions}>
+                        <Switch
+                          value={isEnabled}
+                          onValueChange={(val) => handleToggleCustomProduct(idx, val)}
+                          trackColor={{ false: '#CBD5E1', true: '#10B981' }}
+                          thumbColor="#FFFFFF"
+                        />
+                        <TouchableOpacity onPress={() => handleDeleteCustomProduct(idx)} style={styles.deleteAddonBtn}>
+                          <MaterialCommunityIcons name="delete-outline" size={18} color="#EF4444" />
+                        </TouchableOpacity>
+                      </View>
                     </View>
-
-                    <View style={styles.addonItemActions}>
-                      <Switch
-                        value={isEnabled}
-                        onValueChange={(val) => handleToggleCustomProduct(idx, val)}
-                        trackColor={{ false: '#CBD5E1', true: '#10B981' }}
-                        thumbColor="#FFFFFF"
-                        ios_backgroundColor="#CBD5E1"
-                      />
-                      <TouchableOpacity
-                        onPress={() => handleDeleteCustomProduct(idx)}
-                        style={styles.deleteAddonBtn}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      >
-                        <MaterialCommunityIcons name="delete-outline" size={18} color="#EF4444" />
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                );
-              })}
+                  );
+                })}
+              </View>
             </View>
-          </View>
+          )}
         </View>
       )}
 
@@ -1824,5 +2606,154 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13.5,
     fontFamily: fonts.bold,
+  },
+  catalogSearchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    height: 38,
+    marginBottom: 10,
+  },
+  catalogSearchInput: {
+    flex: 1,
+    fontSize: 12.5,
+    fontFamily: fonts.regular,
+    padding: 0,
+  },
+  catFilterChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  catalogSvcCard: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 10,
+  },
+  catalogSvcTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  catalogSvcName: {
+    fontSize: 13,
+    fontFamily: fonts.bold,
+  },
+  catBadgePill: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  catBadgeText: {
+    fontSize: 9.5,
+    fontFamily: fonts.bold,
+  },
+  catalogSvcBody: {
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: 1,
+  },
+  miniFieldLabel: {
+    fontSize: 10,
+    fontFamily: fonts.semiBold,
+    marginBottom: 3,
+  },
+  ccToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 10,
+    gap: 8,
+  },
+  ccMatrixGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  ccGridCell: {
+    width: '48.5%',
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+  ccGridLabel: {
+    fontSize: 9.5,
+    fontFamily: fonts.semiBold,
+  },
+  ccGridInput: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: fonts.bold,
+    padding: 0,
+    height: 22,
+  },
+  comingSoonWrapper: {
+    position: 'relative',
+    minHeight: 280,
+    borderRadius: 14,
+    overflow: 'hidden',
+  },
+  comingSoonOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+    borderRadius: 14,
+  },
+  comingSoonCard: {
+    width: '100%',
+    maxWidth: 320,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingVertical: 22,
+    paddingHorizontal: 18,
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
+    elevation: 5,
+  },
+  comingSoonIconCircle: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 10,
+  },
+  comingSoonPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#1677FF15',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    marginBottom: 8,
+  },
+  comingSoonPillText: {
+    color: '#1677FF',
+    fontSize: 10.5,
+    fontFamily: fonts.bold,
+    letterSpacing: 0.6,
+  },
+  comingSoonTitle: {
+    fontSize: 16,
+    fontFamily: fonts.bold,
+    textAlign: 'center',
+    marginBottom: 5,
+  },
+  comingSoonSubtitle: {
+    fontSize: 12.5,
+    fontFamily: fonts.regular,
+    textAlign: 'center',
+    lineHeight: 18,
   },
 });

@@ -21,7 +21,10 @@ import { pick, types } from '@react-native-documents/picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAppTheme } from '../context/ThemeContext';
 import { useAppValues, BASE_URL, ServiceCatalogGroup, GaragePricing, DEFAULT_UK_BENCHMARK_PRICING } from '../context/DataContext';
-import TieredPricingConfigurator from '../components/TieredPricingConfigurator';
+import TieredPricingConfigurator, {
+  CatalogServiceSelection,
+  buildCatalogSelections,
+} from '../components/TieredPricingConfigurator';
 import { fonts } from '../theme/theme';
 import { resolveImageUrl, API_ORIGIN } from '../utils/imageUtils';
 import {
@@ -252,6 +255,7 @@ export default function GarageSetupScreen({ route, navigation }: any) {
     uploadGarageDocument,
     submitCurrentGarageForReview,
     fetchServiceCatalog,
+    selectCatalogServices,
     fetchGaragePricing,
     updateGaragePricing,
     isProfileMandatory: contextIsProfileMandatory,
@@ -298,6 +302,7 @@ export default function GarageSetupScreen({ route, navigation }: any) {
   // Tab 2: Services & CC-Tiered Pricing
   const [pricing, setPricing] = useState<GaragePricing>(DEFAULT_UK_BENCHMARK_PRICING);
   const [pricingLoaded, setPricingLoaded] = useState(false);
+  const [catalogSelections, setCatalogSelections] = useState<CatalogServiceSelection[]>([]);
   const [servicesList, setServicesList] = useState<ServiceItemState[]>([]);
   const [catalog, setCatalog] = useState<ServiceCatalogGroup[] | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(true);
@@ -415,6 +420,13 @@ export default function GarageSetupScreen({ route, navigation }: any) {
     const { items, notOffered } = buildServiceItems(catalog, currentGarage);
     setServicesList(items);
     setNotOfferedCount(notOffered);
+    setCatalogSelections(
+      buildCatalogSelections(
+        catalog,
+        currentGarage?.services || [],
+        Boolean(currentGarage?.servicesConfigured ?? true)
+      )
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [catalog, savedServicesKey]);
 
@@ -789,46 +801,31 @@ export default function GarageSetupScreen({ route, navigation }: any) {
       const garageId = currentGarage?.id || currentGarage?._id || user?.garageId;
       if (!garageId) throw new Error('No garage account identified.');
 
-      // 1. Persist CC-Tiered Pricing Matrix to backend
+      // 1. Persist selected Super Admin Catalog services (with per-service CC pricing) while preserving custom services
+      const selectedCatalogPayload = catalogSelections
+        .filter((s) => s.selected)
+        .map((s) => ({
+          serviceId: s.serviceId,
+          name: s.name,
+          category: s.category,
+          price: parseFloat(s.price) || 45,
+          duration: parseInt(s.duration, 10) || 45,
+          description: s.description,
+          isActive: true,
+          ccPricing: s.ccPricing,
+        }));
+
+      await selectCatalogServices(garageId, selectedCatalogPayload);
+
+      // 2. Persist 6-Tier CC Routine Servicing, MOT Combos, Delivery & Labour (merges routine CC tiers cleanly)
       await updateGaragePricing(garageId, pricing);
 
-      // 2. Prepare baseline services from the standard 1501-2000cc bracket + custom workshop products
-      const standardTier = pricing.servicingTiers?.['1501_to_2000'] || { interim: 118, full: 136, major: 149, oilChange: 89 };
-      const defaultCoreServices = [
-        { name: 'Interim Service', category: 'Servicing', price: standardTier.interim, duration: 90, description: 'Interim service check + oil & filter' },
-        { name: 'Full Service', category: 'Servicing', price: standardTier.full, duration: 120, description: 'Comprehensive 70+ point service check' },
-        { name: 'Major Service', category: 'Servicing', price: standardTier.major, duration: 150, description: 'Major service including filters & spark plugs' },
-        { name: 'Oil & Filter Change', category: 'Servicing', price: standardTier.oilChange || 89, duration: 60, description: 'Engine oil drain & filter replacement' },
-        { name: 'MOT Test', category: 'MOT', price: pricing.mot?.class4Standalone || 54.85, duration: 45, description: 'DVSA Class 4 vehicle safety inspection' },
-      ];
-
-      // Merge with custom workshop products
-      const customPayload = (pricing.customProducts || []).map((cp: any) => ({
-        name: cp.name,
-        category: 'Others',
-        price: cp.price || 50,
-        duration: 45,
-        description: cp.description || `${cp.name} at ${currentGarage?.name || 'our garage'}`,
-        availability: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
-        isActive: cp.enabled !== false,
-      }));
-
-      const payload = [
-        ...defaultCoreServices.map(s => ({
-          ...s,
-          availability: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
-          isActive: true
-        })),
-        ...customPayload
-      ];
-
-      await updateGarageProfile(garageId, { 
-        services: payload,
-        servicesConfigured: true 
-      });
       await AsyncStorage.setItem(`garage_srv_${garageId}`, 'true');
       await fetchCurrentGarage();
-      Alert.alert('Pricing Rates Saved! 🏷️', 'Successfully configured 6-tier engine pricing rates, MOT combos, and workshop options.');
+      Alert.alert(
+        'Services & CC Pricing Saved! 🏷️',
+        'Saved your Super Admin catalog selections (with CC pricing), 6-tier routine servicing rates, MOT combos, and mobility options.'
+      );
       setActiveTab('documents');
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Failed to save pricing configuration.');
@@ -1437,11 +1434,17 @@ export default function GarageSetupScreen({ route, navigation }: any) {
               </View>
             )}
 
-            {/* 1. BookMyGarage 6-Tier CC Servicing Matrix, MOT Combos & Delivery Config */}
+            {/* Merged Super Admin Catalog Services, Custom Approvals & 6-Tier CC Pricing Matrix */}
             <TieredPricingConfigurator
+              garageId={currentGarage?.id || currentGarage?._id || user?.garageId}
               pricing={pricing}
               onChange={setPricing}
               onApplyStandardRates={() => setPricing({ ...DEFAULT_UK_BENCHMARK_PRICING })}
+              catalogGroups={catalog || []}
+              catalogSelections={catalogSelections}
+              onCatalogSelectionsChange={setCatalogSelections}
+              garageServices={currentGarage?.services || []}
+              onGarageServicesRefresh={() => fetchCurrentGarage()}
             />
 
             <TouchableOpacity

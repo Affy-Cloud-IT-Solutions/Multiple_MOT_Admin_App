@@ -148,6 +148,22 @@ export default function JobSheetInvoiceModal({ visible, booking, onClose, onSucc
           deductedQuantity: 0,
         });
       }
+      if (Number((booking as any)?.deliveryFee) > 0) {
+        const mobFee = Math.round(Number((booking as any).deliveryFee) * 100) / 100;
+        const mobLabel = (booking as any)?.mobilityOption === 'courtesyCar'
+          ? 'Courtesy Car Hire'
+          : 'Vehicle Collection & Delivery';
+        fallbackItems.push({
+          itemType: 'OTHER',
+          description: mobLabel,
+          quantity: 1,
+          unit: 'service',
+          unitPrice: mobFee,
+          totalPrice: mobFee,
+          stockDeducted: false,
+          deductedQuantity: 0,
+        });
+      }
       setItems(fallbackItems);
     } finally {
       setLoading(false);

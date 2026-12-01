@@ -154,6 +154,16 @@ export interface UserProfile {
   garageId?: string;
 }
 
+export interface ServiceCcPricing {
+  enabled: boolean;
+  up_to_1200?: number;
+  '1201_to_1500'?: number;
+  '1501_to_2000'?: number;
+  '2001_to_2400'?: number;
+  '2401_to_3500'?: number;
+  '3501_plus'?: number;
+}
+
 /** A Super Admin category with the services garages can offer in it (garage setup) */
 export interface ServiceCatalogGroup {
   id: string;
@@ -162,7 +172,17 @@ export interface ServiceCatalogGroup {
   icon: string;
   iconColor: string;
   iconBg: string;
-  services: { name: string; category: string; price: number; duration: number; description?: string; icon: string }[];
+  services: {
+    id?: string;
+    _id?: string;
+    name: string;
+    category: string;
+    price: number;
+    duration: number;
+    description?: string;
+    icon: string;
+    ccPricing?: ServiceCcPricing;
+  }[];
 }
 
 export interface ServicingTierPrice {
@@ -1500,7 +1520,7 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
-  const fetchCurrentGarage = async (): Promise<Garage | null> => {
+  const fetchCurrentGarage = useCallback(async (): Promise<Garage | null> => {
     const garageId = user?.garageId || (decodeToken(token)?.garageId);
     if (!garageId) return null;
     try {
@@ -1514,7 +1534,7 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
       console.error('[DATA CONTEXT] fetchCurrentGarage error:', e);
     }
     return null;
-  };
+  }, [user?.garageId, token, authFetch]);
 
   const uploadGarageDocument = async (garageId: string, documentName: string, fileUrl: string, documentType?: string) => {
     try {
@@ -1898,9 +1918,23 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ selectedServices }),
     });
-    const data = await response.json();
+    const data = await parseJsonResponse(response);
     if (!response.ok) {
       throw new Error(data.error || 'Failed to save selected services');
+    }
+    if (Array.isArray(data.services)) {
+      setCurrentGarage((prev) =>
+        prev && String(prev._id || prev.id) === String(garageId)
+          ? { ...prev, services: data.services, servicesConfigured: true }
+          : prev
+      );
+      setGarages((prev) =>
+        prev.map((g) =>
+          String(g._id || g.id) === String(garageId)
+            ? { ...g, services: data.services, servicesConfigured: true }
+            : g
+        )
+      );
     }
     return data;
   }, [authFetch]);
@@ -2079,6 +2113,28 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
       const data = await parseJsonResponse(response);
       if (!response.ok) {
         throw new Error(data.error || 'Failed to update garage pricing');
+      }
+      if (data.pricing || Array.isArray(data.services)) {
+        setCurrentGarage((prev) =>
+          prev && String(prev._id || prev.id) === String(garageId)
+            ? {
+                ...prev,
+                ...(data.pricing ? { pricing: data.pricing } : {}),
+                ...(Array.isArray(data.services) ? { services: data.services, servicesConfigured: true } : {}),
+              }
+            : prev
+        );
+        setGarages((prev) =>
+          prev.map((g) =>
+            String(g._id || g.id) === String(garageId)
+              ? {
+                  ...g,
+                  ...(data.pricing ? { pricing: data.pricing } : {}),
+                  ...(Array.isArray(data.services) ? { services: data.services, servicesConfigured: true } : {}),
+                }
+              : g
+          )
+        );
       }
       return data;
     } catch (error) {
