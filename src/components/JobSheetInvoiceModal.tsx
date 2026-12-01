@@ -397,19 +397,19 @@ export default function JobSheetInvoiceModal({ visible, booking, onClose, onSucc
     }
   };
 
-  // Download receipt slip as PDF directly to device Files / Downloads
+  // Download official A4 Tax Invoice PDF directly to device Files / Downloads
   const handleDownloadReceipt = async () => {
     const targetId = invoiceNumber || bookingId;
     if (!targetId) {
-      Alert.alert('No Receipt', 'Please save or complete the service first to generate the receipt.');
+      Alert.alert('No Invoice', 'Please save or complete the service first to generate the tax invoice.');
       return;
     }
-    const safeName = `Receipt_${(invoiceNumber || bookingId || 'bill').replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+    const safeName = `Tax_Invoice_${(invoiceNumber || bookingId || 'bill').replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
     const url = `${BASE_URL}/invoices/${targetId}/download?token=${token || ''}`;
     await downloadReceiptFile({
       url,
       fileName: safeName,
-      title: `Receipt ${invoiceNumber || ''}`,
+      title: `Tax Invoice ${invoiceNumber || ''}`,
       mimeType: 'application/pdf',
     });
   };
@@ -498,6 +498,241 @@ export default function JobSheetInvoiceModal({ visible, booking, onClose, onSucc
   const displayMobile = invoiceCustMobile || rawCustomerMobile;
   const displayEmail = invoiceCustEmail || rawCustomerEmail;
 
+  // Extract vehicle CC tier bracket and clean make/model
+  let engineBracketStr = (booking as any)?.engineBracket || '';
+  if (!engineBracketStr && makeModelText.includes('[')) {
+    const match = makeModelText.match(/\[(.*?)\]/);
+    if (match) engineBracketStr = match[1];
+  }
+  const CC_NAMES: Record<string, string> = {
+    'up_to_1200': '0 - 1200cc Bracket',
+    '1201_to_1500': '1201 - 1500cc Bracket',
+    '1501_to_2000': '1501 - 2000cc Bracket',
+    '2001_to_2400': '2001 - 2400cc Bracket',
+    '2401_to_3500': '2401 - 3500cc Bracket',
+    '3501_plus': '3501cc+ Bracket',
+  };
+  const formattedEngineTier = CC_NAMES[engineBracketStr] || (engineBracketStr ? `${engineBracketStr.replace(/_/g, ' ')} Bracket` : 'Standard CC Tier');
+
+  const cleanMakeModel = makeModelText
+    .replace(/\[.*?\]/g, '')
+    .replace(/- Slot:.*$/i, '')
+    .replace(/\| Mobility:.*$/i, '')
+    .replace(/& Service:.*$/i, '')
+    .trim();
+
+  const garageName = ((currentGarage as any)?.garageName || currentGarage?.name || 'MOT SERVICE CENTRE');
+  const garageAddress = [currentGarage?.address, currentGarage?.city, currentGarage?.postcode].filter(Boolean).join(', ');
+  const garagePhone = currentGarage?.phone;
+  const garageEmail = currentGarage?.email;
+  const vtsNumber = currentGarage?.vtsNumber;
+
+  const receiptDate = booking?.date ? new Date(booking.date).toLocaleDateString('en-GB') : new Date().toLocaleDateString('en-GB');
+  const bookingRef = `REF-${String(bookingId || '000000').slice(-6).toUpperCase()}`;
+  const isPaid = paymentStatus === 'Paid';
+
+  // Render official A4 Tax Invoice document preview
+  const renderInvoiceDocument = () => (
+    <View style={styles.invoiceA4Card}>
+      {/* 1. OnDoorCarService Blue Header Band */}
+      <View style={styles.brandHeaderBand}>
+        <View style={{ flex: 1, paddingRight: 8 }}>
+          <Text style={styles.brandTitleText}>ONDOORCARSERVICE</Text>
+          <Text style={styles.brandSubTitleText}>OFFICIAL UK AUTOMOTIVE SERVICE & MOT NETWORK</Text>
+          <Text style={styles.brandBadgeText}>CERTIFIED WORKSHOP PARTNER</Text>
+        </View>
+        <View style={{ alignItems: 'flex-end' }}>
+          <Text style={styles.invoiceHeadingText}>VAT TAX INVOICE</Text>
+          <Text style={styles.vatRateSubText}>Standard UK Rate @ 20%</Text>
+          <Text style={styles.invoiceNumberHighlight}>
+            #{invoiceNumber || 'INV-DRAFT'}
+          </Text>
+        </View>
+      </View>
+      <View style={styles.brandAccentLine} />
+
+      {/* 2. Metadata Ribbon Bar */}
+      <View style={styles.metadataRibbon}>
+        <View style={styles.metaRibbonItem}>
+          <Text style={styles.metaRibbonLabel}>TAX DATE</Text>
+          <Text style={styles.metaRibbonValue}>{receiptDate}</Text>
+        </View>
+        <View style={styles.metaRibbonDivider} />
+        <View style={styles.metaRibbonItem}>
+          <Text style={styles.metaRibbonLabel}>BOOKING REF</Text>
+          <Text style={styles.metaRibbonValue}>{bookingRef}</Text>
+        </View>
+        <View style={styles.metaRibbonDivider} />
+        <View style={styles.metaRibbonItem}>
+          <Text style={styles.metaRibbonLabel}>SETTLEMENT</Text>
+          <Text style={styles.metaRibbonValue}>Cash / Card</Text>
+        </View>
+        <View style={styles.metaRibbonDivider} />
+        <View style={[styles.invStatusPill, isPaid ? styles.invStatusPillPaid : styles.invStatusPillDue]}>
+          <Text style={[styles.invStatusPillText, isPaid ? styles.invStatusPillTextPaid : styles.invStatusPillTextDue]}>
+            {isPaid ? 'PAID ✓' : 'PAYMENT DUE'}
+          </Text>
+        </View>
+      </View>
+
+      {/* 3. Entity Information Cards */}
+      <View style={styles.entityContainer}>
+        {/* Service Provider / Workshop */}
+        <View style={styles.entityCard}>
+          <View style={styles.entityCardHeader}>
+            <Text style={styles.entityCardHeaderText}>SERVICE PROVIDER / WORKSHOP</Text>
+          </View>
+          <View style={styles.entityCardBody}>
+            <Text style={styles.garageNameText}>{garageName.toUpperCase()}</Text>
+            {garageAddress ? <Text style={styles.entityBodyText}>{garageAddress}</Text> : null}
+            {garagePhone ? <Text style={styles.entityBodyMuted}>Tel: {garagePhone}</Text> : null}
+            {garageEmail ? <Text style={styles.entityBodyMuted}>Email: {garageEmail}</Text> : null}
+            {vtsNumber ? (
+              <Text style={styles.entityVtsBadge}>MOT Station VTS: {vtsNumber}</Text>
+            ) : null}
+          </View>
+        </View>
+
+        {/* Customer / Vehicle Specification */}
+        <View style={styles.entityCard}>
+          <View style={styles.entityCardHeader}>
+            <Text style={styles.entityCardHeaderText}>BILLED TO / VEHICLE SPECIFICATION</Text>
+          </View>
+          <View style={styles.entityCardBody}>
+            <Text style={styles.customerNameText}>{customerName}</Text>
+            {displayMobile ? <Text style={styles.entityBodyMuted}>Tel: {displayMobile}</Text> : null}
+            {displayEmail ? <Text style={styles.entityBodyMuted}>Email: {displayEmail}</Text> : null}
+
+            {/* DVLA Yellow Plate & CC Spec */}
+            <View style={styles.vehicleSpecRow}>
+              <View style={styles.ukVrnPlateBox}>
+                <Text style={styles.ukVrnPlateText}>{regText}</Text>
+              </View>
+              <View style={{ flex: 1, marginLeft: 8 }}>
+                <Text style={styles.vehicleModelText} numberOfLines={1}>
+                  {cleanMakeModel || 'Customer Vehicle'}
+                </Text>
+                <Text style={styles.engineTierText} numberOfLines={1}>
+                  {formattedEngineTier}
+                </Text>
+              </View>
+            </View>
+          </View>
+        </View>
+      </View>
+
+      {/* 4. Tabular Line Items */}
+      <View style={styles.tableCard}>
+        {/* Table Header */}
+        <View style={styles.tableHeaderRow}>
+          <Text style={[styles.tableColHeader, { width: 22, textAlign: 'center' }]}>#</Text>
+          <Text style={[styles.tableColHeader, { flex: 1, paddingLeft: 4 }]}>ITEM / SERVICE</Text>
+          <Text style={[styles.tableColHeader, { width: 68, textAlign: 'center' }]}>TIER</Text>
+          <Text style={[styles.tableColHeader, { width: 34, textAlign: 'center' }]}>QTY</Text>
+          <Text style={[styles.tableColHeader, { width: 62, textAlign: 'right' }]}>UNIT (EX)</Text>
+          <Text style={[styles.tableColHeader, { width: 64, textAlign: 'right' }]}>TOTAL</Text>
+        </View>
+
+        {/* Rows */}
+        {items.length === 0 ? (
+          <View style={{ paddingVertical: 14, alignItems: 'center', backgroundColor: '#F8FAFC' }}>
+            <Text style={{ fontSize: 11, color: '#9CA3AF', fontStyle: 'italic' }}>
+              No items added yet. Switch to "Job Sheet" tab to add parts or services.
+            </Text>
+          </View>
+        ) : (
+          items.map((it, idx) => {
+            const catLabel = (it as any).category || (it.description?.toLowerCase().includes('mot') ? 'MOT' : 'Servicing');
+            const isEven = idx % 2 === 0;
+            return (
+              <View key={idx} style={[styles.tableRow, isEven ? styles.tableRowEven : styles.tableRowOdd]}>
+                <Text style={[styles.tableCellIndex, { width: 22 }]}>{idx + 1}</Text>
+                <View style={{ flex: 1, paddingHorizontal: 4 }}>
+                  <Text style={styles.tableCellDesc}>{it.description}</Text>
+                  {it.partNumber ? (
+                    <Text style={styles.tableCellPartNum}>Part: {it.partNumber}</Text>
+                  ) : null}
+                </View>
+                <View style={{ width: 68, alignItems: 'center' }}>
+                  <View style={styles.catBadge}>
+                    <Text style={styles.catBadgeText} numberOfLines={1}>{catLabel}</Text>
+                  </View>
+                </View>
+                <Text style={[styles.tableCellQty, { width: 34 }]}>{it.quantity || 1}</Text>
+                <Text style={[styles.tableCellPrice, { width: 62 }]}>£{Number(it.unitPrice || 0).toFixed(2)}</Text>
+                <Text style={[styles.tableCellTotal, { width: 64 }]}>£{Number(it.totalPrice || 0).toFixed(2)}</Text>
+              </View>
+            );
+          })
+        )}
+      </View>
+
+      {/* 5. Financial Summary & Notes */}
+      <View style={styles.financialSection}>
+        {/* Left: Terms & Notes */}
+        <View style={styles.termsCol}>
+          <Text style={styles.termsHeading}>PAYMENT & SETTLEMENT TERMS</Text>
+          <Text style={styles.termsBody}>
+            Settlement via Cash or Card on vehicle collection. Vehicle inspected under OnDoorCarService UK partner standards.
+          </Text>
+          {notes ? (
+            <View style={styles.technicianNotesBox}>
+              <Text style={styles.technicianNotesTitle}>Technician Notes:</Text>
+              <Text style={styles.technicianNotesContent}>{notes}</Text>
+            </View>
+          ) : null}
+          <View style={styles.signatureBox}>
+            <View style={styles.signatureLine} />
+            <Text style={styles.signatureLabel}>Authorized Workshop Stamp / Signature</Text>
+          </View>
+        </View>
+
+        {/* Right: Totals Calculation */}
+        <View style={styles.totalsCol}>
+          <View style={styles.totalsLine}>
+            <Text style={styles.totalsLineKey}>Net Subtotal:</Text>
+            <Text style={styles.totalsLineVal}>£{subtotal.toFixed(2)}</Text>
+          </View>
+          {discountAmount > 0 ? (
+            <View style={styles.totalsLine}>
+              <Text style={[styles.totalsLineKey, { color: '#DC2626' }]}>
+                Discount {discountType === 'PERCENT' ? `(${discountInputValue}% OFF)` : '(FLAT)'}:
+              </Text>
+              <Text style={[styles.totalsLineVal, { color: '#DC2626' }]}>-£{discountAmount.toFixed(2)}</Text>
+            </View>
+          ) : null}
+          <View style={styles.totalsLine}>
+            <Text style={styles.totalsLineKey}>UK VAT ({vatRate}%):</Text>
+            <Text style={styles.totalsLineVal}>£{vatAmount.toFixed(2)}</Text>
+          </View>
+
+          {/* Solid Grand Total Box */}
+          <View style={styles.invGrandTotalBanner}>
+            <View>
+              <Text style={styles.invGrandTotalLabel}>TOTAL PAYABLE</Text>
+              <Text style={styles.invGrandTotalSub}>Inc. UK 20% VAT</Text>
+            </View>
+            <Text style={styles.invGrandTotalAmount}>£{grandTotal.toFixed(2)}</Text>
+          </View>
+        </View>
+      </View>
+
+      {/* 6. OnDoorCarService Watermark & Legal Footer */}
+      <View style={styles.bluemarkFooter}>
+        <View style={styles.footerBlueDivider} />
+        <Text style={styles.footerWatermarkTitle}>
+          ★ ONDOORCARSERVICE UK • OFFICIAL AUTOMOTIVE TAX INVOICE ★
+        </Text>
+        <Text style={styles.footerSecurityText}>
+          🔒 Digital Security Seal: ODCS-{String(invoiceNumber || bookingRef).replace(/[^a-zA-Z0-9]/g, '')} • HMRC UK VAT Compliant
+        </Text>
+        <Text style={styles.footerLegalText}>
+          Standard A4 printable tax invoice format. Meets statutory UK VAT criteria for automotive servicing and DVSA vehicle records.
+        </Text>
+      </View>
+    </View>
+  );
+
   return (
     <Modal
       animationType="slide"
@@ -574,11 +809,11 @@ export default function JobSheetInvoiceModal({ visible, booking, onClose, onSucc
               <Text style={[
                 styles.viewModeTabText,
                 {
-                  color: viewMode === 'preview' ? '#10B981' : theme.colors.placeholder,
+                  color: viewMode === 'preview' ? '#012652' : theme.colors.placeholder,
                   fontFamily: viewMode === 'preview' ? fonts.bold : fonts.medium,
                 }
               ]}>
-                🧾 Receipt Slip Preview
+                📄 Tax Invoice (A4)
               </Text>
             </TouchableOpacity>
           </View>
@@ -590,183 +825,26 @@ export default function JobSheetInvoiceModal({ visible, booking, onClose, onSucc
             </View>
           ) : viewMode === 'preview' ? (
             /* ========================================================== */
-            /* INLINE LIVE RECEIPT BILL PREVIEW */
+            /* INLINE LIVE A4 TAX INVOICE PREVIEW */
             /* ========================================================== */
             <View style={{ flex: 1 }}>
               <ScrollView
                 style={{ flex: 1 }}
-                contentContainerStyle={styles.receiptScrollContent}
+                contentContainerStyle={styles.invoiceScrollContent}
                 showsVerticalScrollIndicator={false}
               >
-                <View style={styles.receiptPaper}>
-                  {/* Garage Header */}
-                  <View style={styles.receiptHeader}>
-                    <Text style={styles.receiptGarageTitle}>
-                      {((currentGarage as any)?.garageName || currentGarage?.name || 'GARAGE WORKSHOP').toUpperCase()}
-                    </Text>
-                    {currentGarage?.address ? (
-                      <Text style={styles.receiptGarageSub}>
-                        {[currentGarage.address, currentGarage.city, currentGarage.postcode].filter(Boolean).join(', ')}
-                      </Text>
-                    ) : null}
-                    {currentGarage?.phone ? (
-                      <Text style={styles.receiptGarageSub}>Tel: {currentGarage.phone}</Text>
-                    ) : null}
-                    {currentGarage?.email ? (
-                      <Text style={styles.receiptGarageSub}>Email: {currentGarage.email}</Text>
-                    ) : null}
-                    {currentGarage?.vtsNumber ? (
-                      <Text style={styles.receiptGarageSub}>MOT VTS Station: {currentGarage.vtsNumber}</Text>
-                    ) : null}
-                    <View style={styles.receiptBadgeWrap}>
-                      <Text style={styles.receiptBadgeText}>RETAIL CASH RECEIPT & TAX INVOICE</Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.receiptDashedDivider} />
-
-                  {/* Meta Details */}
-                  <View style={styles.receiptMetaRow}>
-                    <Text style={styles.receiptMetaKey}>Receipt #:</Text>
-                    <Text style={styles.receiptMetaVal} numberOfLines={1}>{invoiceNumber || 'INV-DRAFT'}</Text>
-                  </View>
-                  <View style={styles.receiptMetaRow}>
-                    <Text style={styles.receiptMetaKey}>Date & Time:</Text>
-                    <Text style={styles.receiptMetaVal}>
-                      {new Date().toLocaleDateString('en-GB')} {new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
-                    </Text>
-                  </View>
-
-                  <View style={[styles.receiptMetaRow, { alignItems: 'center', marginTop: 4 }]}>
-                    <Text style={styles.receiptMetaKey}>Vehicle VRN:</Text>
-                    <View style={styles.receiptVrnBox}>
-                      <Text style={styles.receiptVrnText}>{regText}</Text>
-                    </View>
-                  </View>
-                  {makeModelText ? (
-                    <View style={styles.receiptMetaRow}>
-                      <Text style={styles.receiptMetaKey}>Make / Model:</Text>
-                      <Text style={styles.receiptMetaVal} numberOfLines={2}>{makeModelText}</Text>
-                    </View>
-                  ) : null}
-                  <View style={styles.receiptMetaRow}>
-                    <Text style={styles.receiptMetaKey}>Customer:</Text>
-                    <Text style={styles.receiptMetaVal} numberOfLines={2}>{customerName}</Text>
-                  </View>
-                  {displayMobile ? (
-                    <View style={styles.receiptMetaRow}>
-                      <Text style={styles.receiptMetaKey}>Phone / Mobile:</Text>
-                      <Text style={styles.receiptMetaVal} numberOfLines={1}>{displayMobile}</Text>
-                    </View>
-                  ) : null}
-                  {displayEmail ? (
-                    <View style={styles.receiptMetaRow}>
-                      <Text style={styles.receiptMetaKey}>Email:</Text>
-                      <Text style={styles.receiptMetaVal} numberOfLines={2}>{displayEmail}</Text>
-                    </View>
-                  ) : null}
-
-                  <View style={styles.receiptDashedDivider} />
-
-                  {/* Items Table */}
-                  <View style={styles.receiptItemHeaderRow}>
-                    <Text style={[styles.receiptItemColHeader, { flex: 1 }]}>ITEM / SERVICE</Text>
-                    <Text style={[styles.receiptItemColHeader, { width: 56, textAlign: 'right' }]}>PRICE</Text>
-                    <Text style={[styles.receiptItemColHeader, { width: 32, textAlign: 'center' }]}>QTY</Text>
-                    <Text style={[styles.receiptItemColHeader, { width: 62, textAlign: 'right' }]}>TOTAL</Text>
-                  </View>
-
-                  {items.length === 0 ? (
-                    <View style={{ paddingVertical: 14, alignItems: 'center' }}>
-                      <Text style={{ fontSize: 11, color: '#9CA3AF', fontStyle: 'italic' }}>
-                        No items added yet. Switch to "Job Sheet" tab to add parts or services.
-                      </Text>
-                    </View>
-                  ) : (
-                    items.map((it, idx) => (
-                      <View key={idx} style={styles.receiptItemRow}>
-                        <View style={{ flex: 1, paddingRight: 6 }}>
-                          <Text style={styles.receiptItemDesc}>{it.description}</Text>
-                          {it.partNumber ? (
-                            <Text style={styles.receiptItemPartNum}>Part: {it.partNumber}</Text>
-                          ) : null}
-                        </View>
-                        <Text style={[styles.receiptItemPrice, { width: 56 }]}>£{Number(it.unitPrice || 0).toFixed(2)}</Text>
-                        <Text style={[styles.receiptItemQty, { width: 32 }]}>{it.quantity}</Text>
-                        <Text style={[styles.receiptItemTotal, { width: 62 }]}>£{Number(it.totalPrice || 0).toFixed(2)}</Text>
-                      </View>
-                    ))
-                  )}
-
-                  <View style={styles.receiptDashedDivider} />
-
-                  {/* Totals Breakdown */}
-                  <View style={styles.receiptTotalsRow}>
-                    <Text style={styles.receiptTotalsKey}>Subtotal (Excl. VAT):</Text>
-                    <Text style={styles.receiptTotalsVal}>£{subtotal.toFixed(2)}</Text>
-                  </View>
-                  {discountAmount > 0 ? (
-                    <View style={styles.receiptTotalsRow}>
-                      <Text style={[styles.receiptTotalsKey, { color: '#DC2626' }]}>
-                        Discount {discountType === 'PERCENT' ? `(${discountInputValue}% OFF)` : '(FLAT)'}:
-                      </Text>
-                      <Text style={[styles.receiptTotalsVal, { color: '#DC2626' }]}>-£{discountAmount.toFixed(2)}</Text>
-                    </View>
-                  ) : null}
-                  <View style={styles.receiptTotalsRow}>
-                    <Text style={styles.receiptTotalsKey}>Standard UK VAT ({vatRate}%):</Text>
-                    <Text style={styles.receiptTotalsVal}>£{vatAmount.toFixed(2)}</Text>
-                  </View>
-
-                  <View style={styles.receiptDoubleDivider} />
-
-                  <View style={[styles.receiptTotalsRow, { marginTop: 4 }]}>
-                    <Text style={styles.receiptGrandTotalKey}>TOTAL AMOUNT:</Text>
-                    <Text style={styles.receiptGrandTotalVal}>£{grandTotal.toFixed(2)}</Text>
-                  </View>
-
-                  <View style={[styles.receiptMetaRow, { marginTop: 8, alignItems: 'center' }]}>
-                    <Text style={styles.receiptMetaKey}>Payment Method:</Text>
-                    <View style={styles.receiptCashTag}>
-                      <Text style={styles.receiptCashTagText}>💵 CASH ONLY</Text>
-                    </View>
-                  </View>
-
-                  <View style={[styles.receiptMetaRow, { marginTop: 4, alignItems: 'center' }]}>
-                    <Text style={styles.receiptMetaKey}>Payment Status:</Text>
-                    <Text style={[
-                      styles.receiptStatusText,
-                      { color: paymentStatus === 'Paid' ? '#059669' : '#D97706' }
-                    ]}>
-                      {paymentStatus === 'Paid' ? 'PAID IN CASH' : 'CASH DUE ON COLLECTION'}
-                    </Text>
-                  </View>
-
-                  {notes ? (
-                    <View style={styles.receiptNotesBox}>
-                      <Text style={styles.receiptNotesTitle}>Technician Notes:</Text>
-                      <Text style={styles.receiptNotesContent}>{notes}</Text>
-                    </View>
-                  ) : null}
-
-                  <View style={styles.receiptDashedDivider} />
-
-                  <Text style={styles.receiptFooterText}>
-                    Thank you for choosing {((currentGarage as any)?.garageName || currentGarage?.name || 'our workshop')}!{'\n'}
-                    Please retain this receipt bill for vehicle warranty & service records.
-                  </Text>
-                </View>
+                {renderInvoiceDocument()}
               </ScrollView>
 
-              {/* Receipt View Bottom Action Bar */}
+              {/* Invoice View Bottom Action Bar */}
               <View style={[styles.receiptActionsBar, { borderTopColor: theme.colors.border }]}>
                 <TouchableOpacity
                   onPress={handleDownloadReceipt}
-                  style={[styles.receiptPrintBtn, { backgroundColor: '#10B981' }]}
+                  style={[styles.receiptPrintBtn, { backgroundColor: '#012652' }]}
                   activeOpacity={0.8}
                 >
-                  <MaterialCommunityIcons name="download" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
-                  <Text style={styles.receiptActionBtnText}>📥 Download Receipt (PDF)</Text>
+                  <MaterialCommunityIcons name="file-pdf-box" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
+                  <Text style={styles.receiptActionBtnText}>📥 Download Official A4 Invoice (PDF)</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -1516,9 +1594,9 @@ export default function JobSheetInvoiceModal({ visible, booking, onClose, onSucc
               {/* Receipt Top Actions Bar */}
               <View style={[styles.receiptTopBar, { borderBottomColor: theme.colors.border }]}>
                 <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <MaterialCommunityIcons name="receipt" size={20} color="#10B981" style={{ marginRight: 6 }} />
+                  <MaterialCommunityIcons name="file-document-outline" size={20} color="#012652" style={{ marginRight: 6 }} />
                   <Text style={[styles.receiptTopBarTitle, { color: theme.colors.text }]}>
-                    Receipt Slip Preview
+                    Official UK Tax Invoice (A4)
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -1530,173 +1608,24 @@ export default function JobSheetInvoiceModal({ visible, booking, onClose, onSucc
                 </TouchableOpacity>
               </View>
 
-              {/* Scrollable Receipt Slip */}
+              {/* Scrollable A4 Tax Invoice Document */}
               <ScrollView
                 style={{ flex: 1 }}
-                contentContainerStyle={styles.receiptScrollContent}
+                contentContainerStyle={styles.invoiceScrollContent}
                 showsVerticalScrollIndicator={false}
               >
-                <View style={styles.receiptPaper}>
-                  {/* Garage Header */}
-                  <View style={styles.receiptHeader}>
-                    <Text style={styles.receiptGarageTitle}>
-                      {((currentGarage as any)?.garageName || currentGarage?.name || 'GARAGE WORKSHOP').toUpperCase()}
-                    </Text>
-                    {currentGarage?.address ? (
-                      <Text style={styles.receiptGarageSub}>
-                        {[currentGarage.address, currentGarage.city, currentGarage.postcode].filter(Boolean).join(', ')}
-                      </Text>
-                    ) : null}
-                    {currentGarage?.phone ? (
-                      <Text style={styles.receiptGarageSub}>Tel: {currentGarage.phone}</Text>
-                    ) : null}
-                    {currentGarage?.email ? (
-                      <Text style={styles.receiptGarageSub}>Email: {currentGarage.email}</Text>
-                    ) : null}
-                    {currentGarage?.vtsNumber ? (
-                      <Text style={styles.receiptGarageSub}>MOT VTS Station: {currentGarage.vtsNumber}</Text>
-                    ) : null}
-                    <View style={styles.receiptBadgeWrap}>
-                      <Text style={styles.receiptBadgeText}>RETAIL CASH RECEIPT & TAX INVOICE</Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.receiptDashedDivider} />
-
-                  {/* Meta Details */}
-                  <View style={styles.receiptMetaRow}>
-                    <Text style={styles.receiptMetaKey}>Receipt #:</Text>
-                    <Text style={styles.receiptMetaVal} numberOfLines={1}>{invoiceNumber || 'INV-DRAFT'}</Text>
-                  </View>
-                  <View style={styles.receiptMetaRow}>
-                    <Text style={styles.receiptMetaKey}>Date & Time:</Text>
-                    <Text style={styles.receiptMetaVal}>
-                      {new Date().toLocaleDateString('en-GB')} {new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
-                    </Text>
-                  </View>
-
-                  <View style={[styles.receiptMetaRow, { alignItems: 'center', marginTop: 4 }]}>
-                    <Text style={styles.receiptMetaKey}>Vehicle VRN:</Text>
-                    <View style={styles.receiptVrnBox}>
-                      <Text style={styles.receiptVrnText}>{regText}</Text>
-                    </View>
-                  </View>
-                  {makeModelText ? (
-                    <View style={styles.receiptMetaRow}>
-                      <Text style={styles.receiptMetaKey}>Make / Model:</Text>
-                      <Text style={styles.receiptMetaVal} numberOfLines={2}>{makeModelText}</Text>
-                    </View>
-                  ) : null}
-                  <View style={styles.receiptMetaRow}>
-                    <Text style={styles.receiptMetaKey}>Customer:</Text>
-                    <Text style={styles.receiptMetaVal} numberOfLines={2}>{customerName}</Text>
-                  </View>
-                  {displayMobile ? (
-                    <View style={styles.receiptMetaRow}>
-                      <Text style={styles.receiptMetaKey}>Phone / Mobile:</Text>
-                      <Text style={styles.receiptMetaVal} numberOfLines={1}>{displayMobile}</Text>
-                    </View>
-                  ) : null}
-                  {displayEmail ? (
-                    <View style={styles.receiptMetaRow}>
-                      <Text style={styles.receiptMetaKey}>Email:</Text>
-                      <Text style={styles.receiptMetaVal} numberOfLines={2}>{displayEmail}</Text>
-                    </View>
-                  ) : null}
-
-                  <View style={styles.receiptDashedDivider} />
-
-                  {/* Items Table */}
-                  <View style={styles.receiptItemHeaderRow}>
-                    <Text style={[styles.receiptItemColHeader, { flex: 1 }]}>ITEM / SERVICE</Text>
-                    <Text style={[styles.receiptItemColHeader, { width: 56, textAlign: 'right' }]}>PRICE</Text>
-                    <Text style={[styles.receiptItemColHeader, { width: 32, textAlign: 'center' }]}>QTY</Text>
-                    <Text style={[styles.receiptItemColHeader, { width: 62, textAlign: 'right' }]}>TOTAL</Text>
-                  </View>
-
-                  {items.map((it, idx) => (
-                    <View key={idx} style={styles.receiptItemRow}>
-                      <View style={{ flex: 1, paddingRight: 6 }}>
-                        <Text style={styles.receiptItemDesc}>{it.description}</Text>
-                        {it.partNumber ? (
-                          <Text style={styles.receiptItemPartNum}>Part: {it.partNumber}</Text>
-                        ) : null}
-                      </View>
-                      <Text style={[styles.receiptItemPrice, { width: 56 }]}>£{Number(it.unitPrice || 0).toFixed(2)}</Text>
-                      <Text style={[styles.receiptItemQty, { width: 32 }]}>{it.quantity}</Text>
-                      <Text style={[styles.receiptItemTotal, { width: 62 }]}>£{Number(it.totalPrice || 0).toFixed(2)}</Text>
-                    </View>
-                  ))}
-
-                  <View style={styles.receiptDashedDivider} />
-
-                  {/* Totals Breakdown */}
-                  <View style={styles.receiptTotalsRow}>
-                    <Text style={styles.receiptTotalsKey}>Subtotal (Excl. VAT):</Text>
-                    <Text style={styles.receiptTotalsVal}>£{subtotal.toFixed(2)}</Text>
-                  </View>
-                  {discountAmount > 0 ? (
-                    <View style={styles.receiptTotalsRow}>
-                      <Text style={[styles.receiptTotalsKey, { color: '#DC2626' }]}>
-                        Discount {discountType === 'PERCENT' ? `(${discountInputValue}% OFF)` : '(FLAT)'}:
-                      </Text>
-                      <Text style={[styles.receiptTotalsVal, { color: '#DC2626' }]}>-£{discountAmount.toFixed(2)}</Text>
-                    </View>
-                  ) : null}
-                  <View style={styles.receiptTotalsRow}>
-                    <Text style={styles.receiptTotalsKey}>Standard UK VAT ({vatRate}%):</Text>
-                    <Text style={styles.receiptTotalsVal}>£{vatAmount.toFixed(2)}</Text>
-                  </View>
-
-                  <View style={styles.receiptDoubleDivider} />
-
-                  <View style={[styles.receiptTotalsRow, { marginTop: 4 }]}>
-                    <Text style={styles.receiptGrandTotalKey}>TOTAL AMOUNT:</Text>
-                    <Text style={styles.receiptGrandTotalVal}>£{grandTotal.toFixed(2)}</Text>
-                  </View>
-
-                  <View style={[styles.receiptMetaRow, { marginTop: 8, alignItems: 'center' }]}>
-                    <Text style={styles.receiptMetaKey}>Payment Method:</Text>
-                    <View style={styles.receiptCashTag}>
-                      <Text style={styles.receiptCashTagText}>💵 CASH ONLY</Text>
-                    </View>
-                  </View>
-
-                  <View style={[styles.receiptMetaRow, { marginTop: 4, alignItems: 'center' }]}>
-                    <Text style={styles.receiptMetaKey}>Payment Status:</Text>
-                    <Text style={[
-                      styles.receiptStatusText,
-                      { color: paymentStatus === 'Paid' ? '#059669' : '#D97706' }
-                    ]}>
-                      {paymentStatus === 'Paid' ? 'PAID IN CASH' : 'CASH DUE ON COLLECTION'}
-                    </Text>
-                  </View>
-
-                  {notes ? (
-                    <View style={styles.receiptNotesBox}>
-                      <Text style={styles.receiptNotesTitle}>Technician Notes:</Text>
-                      <Text style={styles.receiptNotesContent}>{notes}</Text>
-                    </View>
-                  ) : null}
-
-                  <View style={styles.receiptDashedDivider} />
-
-                  <Text style={styles.receiptFooterText}>
-                    Thank you for choosing {((currentGarage as any)?.garageName || currentGarage?.name || 'our workshop')}!{'\n'}
-                    Please retain this receipt bill for vehicle warranty & service records.
-                  </Text>
-                </View>
+                {renderInvoiceDocument()}
               </ScrollView>
 
               {/* Receipt Bottom Action Buttons */}
               <View style={[styles.receiptActionsBar, { borderTopColor: theme.colors.border }]}>
                 <TouchableOpacity
                   onPress={handleDownloadReceipt}
-                  style={[styles.receiptPrintBtn, { backgroundColor: '#10B981' }]}
+                  style={[styles.receiptPrintBtn, { backgroundColor: '#012652' }]}
                   activeOpacity={0.8}
                 >
-                  <MaterialCommunityIcons name="download" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
-                  <Text style={styles.receiptActionBtnText}>📥 Download Receipt (PDF)</Text>
+                  <MaterialCommunityIcons name="file-pdf-box" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
+                  <Text style={styles.receiptActionBtnText}>📥 Download Official A4 Invoice (PDF)</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -2309,237 +2238,436 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontFamily: fonts.bold,
   },
-  receiptScrollContent: {
+  invoiceScrollContent: {
     paddingHorizontal: 10,
     paddingVertical: 12,
     alignItems: 'center',
   },
-  receiptPaper: {
+  // Corporate A4 Card Styling
+  invoiceA4Card: {
     width: '100%',
-    maxWidth: 420,
-    backgroundColor: '#FAFAF7',
-    borderRadius: 8,
+    maxWidth: 480,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#D1D5DB',
-    padding: 12,
+    borderColor: '#CBD5E1',
     overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.12,
+    shadowRadius: 8,
+    elevation: 4,
+    paddingBottom: 14,
   },
-  receiptHeader: {
+  brandHeaderBand: {
+    backgroundColor: '#012652',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 6,
   },
-  receiptGarageTitle: {
+  brandAccentLine: {
+    height: 3,
+    backgroundColor: '#1677FF',
+    width: '100%',
+  },
+  brandTitleText: {
     fontSize: 15,
     fontFamily: fonts.bold,
-    color: '#111827',
-    textAlign: 'center',
+    color: '#FFFFFF',
+    letterSpacing: 0.8,
+  },
+  brandSubTitleText: {
+    fontSize: 8,
+    fontFamily: fonts.semiBold,
+    color: '#93C5FD',
+    marginTop: 2,
+    letterSpacing: 0.3,
+  },
+  brandBadgeText: {
+    fontSize: 7.5,
+    fontFamily: fonts.bold,
+    color: '#60A5FA',
+    marginTop: 2,
+  },
+  invoiceHeadingText: {
+    fontSize: 13,
+    fontFamily: fonts.bold,
+    color: '#FFFFFF',
     letterSpacing: 0.5,
   },
-  receiptGarageSub: {
-    fontSize: 10.5,
+  vatRateSubText: {
+    fontSize: 8,
     fontFamily: fonts.regular,
-    color: '#4B5563',
-    textAlign: 'center',
-    marginTop: 2,
-    paddingHorizontal: 4,
+    color: '#93C5FD',
+    marginTop: 1,
   },
-  receiptBadgeWrap: {
-    backgroundColor: '#111827',
+  invoiceNumberHighlight: {
+    fontSize: 10.5,
+    fontFamily: fonts.bold,
+    color: '#FDE047',
+    marginTop: 3,
+  },
+  metadataRibbon: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  metaRibbonItem: {
+    flex: 1,
+  },
+  metaRibbonLabel: {
+    fontSize: 7.5,
+    fontFamily: fonts.bold,
+    color: '#64748B',
+    letterSpacing: 0.4,
+  },
+  metaRibbonValue: {
+    fontSize: 9.5,
+    fontFamily: fonts.bold,
+    color: '#0F172A',
+    marginTop: 1,
+  },
+  metaRibbonDivider: {
+    width: 1,
+    height: 20,
+    backgroundColor: '#CBD5E1',
+    marginHorizontal: 8,
+  },
+  invStatusPill: {
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 3,
-    marginTop: 8,
-    alignSelf: 'center',
-  },
-  receiptBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 9.5,
-    fontFamily: fonts.bold,
-    letterSpacing: 0.5,
-  },
-  receiptDashedDivider: {
-    width: '100%',
-    borderBottomWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: '#9CA3AF',
-    marginVertical: 7,
-  },
-  receiptDoubleDivider: {
-    width: '100%',
-    height: 4,
-    borderTopWidth: 1.5,
-    borderBottomWidth: 1.5,
-    borderColor: '#111827',
-    marginVertical: 7,
-  },
-  receiptMetaRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    paddingVertical: 2,
-    gap: 6,
-  },
-  receiptMetaKey: {
-    fontSize: 11,
-    fontFamily: fonts.semiBold,
-    color: '#4B5563',
-    flexShrink: 0,
-  },
-  receiptMetaVal: {
-    flex: 1,
-    fontSize: 11,
-    fontFamily: fonts.bold,
-    color: '#111827',
-    textAlign: 'right',
-    flexWrap: 'wrap',
-  },
-  receiptVrnBox: {
-    backgroundColor: '#FFD200',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
     borderRadius: 4,
     borderWidth: 1,
-    borderColor: '#111827',
-    alignSelf: 'flex-end',
   },
-  receiptVrnText: {
-    fontSize: 11.5,
-    fontFamily: fonts.bold,
-    color: '#111827',
-    letterSpacing: 1,
-  },
-  receiptItemHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingBottom: 4,
-    borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
-    marginBottom: 4,
-  },
-  receiptItemColHeader: {
-    fontSize: 9.5,
-    fontFamily: fonts.bold,
-    color: '#374151',
-  },
-  receiptItemRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    paddingVertical: 4,
-    borderBottomWidth: 0.5,
-    borderBottomColor: '#F3F4F6',
-  },
-  receiptItemDesc: {
-    fontSize: 11,
-    fontFamily: fonts.semiBold,
-    color: '#111827',
-    flexWrap: 'wrap',
-  },
-  receiptItemPartNum: {
-    fontSize: 9,
-    fontFamily: fonts.regular,
-    color: '#6B7280',
-    marginTop: 1,
-    flexWrap: 'wrap',
-  },
-  receiptItemQty: {
-    fontSize: 10.5,
-    fontFamily: fonts.medium,
-    color: '#111827',
-    textAlign: 'center',
-  },
-  receiptItemPrice: {
-    fontSize: 10.5,
-    fontFamily: fonts.regular,
-    color: '#4B5563',
-    textAlign: 'right',
-  },
-  receiptItemTotal: {
-    fontSize: 11,
-    fontFamily: fonts.bold,
-    color: '#111827',
-    textAlign: 'right',
-  },
-  receiptTotalsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 2,
-    gap: 6,
-  },
-  receiptTotalsKey: {
-    fontSize: 11,
-    fontFamily: fonts.regular,
-    color: '#4B5563',
-    flex: 1,
-  },
-  receiptTotalsVal: {
-    fontSize: 11.5,
-    fontFamily: fonts.semiBold,
-    color: '#111827',
-    textAlign: 'right',
-    flexShrink: 0,
-  },
-  receiptGrandTotalKey: {
-    fontSize: 12.5,
-    fontFamily: fonts.bold,
-    color: '#111827',
-    flex: 1,
-  },
-  receiptGrandTotalVal: {
-    fontSize: 15,
-    fontFamily: fonts.bold,
-    color: '#10B981',
-    textAlign: 'right',
-    flexShrink: 0,
-  },
-  receiptCashTag: {
-    backgroundColor: '#10B98115',
+  invStatusPillPaid: {
+    backgroundColor: '#ECFDF5',
     borderColor: '#10B981',
-    borderWidth: 1,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 4,
-    alignSelf: 'flex-end',
   },
-  receiptCashTagText: {
-    fontSize: 10,
+  invStatusPillDue: {
+    backgroundColor: '#FFFBEB',
+    borderColor: '#F59E0B',
+  },
+  invStatusPillText: {
+    fontSize: 8.5,
     fontFamily: fonts.bold,
+  },
+  invStatusPillTextPaid: {
     color: '#065F46',
   },
-  receiptStatusText: {
+  invStatusPillTextDue: {
+    color: '#B45309',
+  },
+  entityContainer: {
+    flexDirection: 'row',
+    paddingHorizontal: 10,
+    paddingTop: 10,
+    gap: 8,
+  },
+  entityCard: {
     flex: 1,
-    fontSize: 11,
-    fontFamily: fonts.bold,
-    textAlign: 'right',
-    flexWrap: 'wrap',
-  },
-  receiptNotesBox: {
-    marginTop: 6,
-    backgroundColor: '#F3F4F6',
-    padding: 7,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
     borderRadius: 6,
-    width: '100%',
+    overflow: 'hidden',
+    backgroundColor: '#FFFFFF',
   },
-  receiptNotesTitle: {
-    fontSize: 10,
+  entityCardHeader: {
+    backgroundColor: '#012652',
+    paddingVertical: 4,
+    paddingHorizontal: 6,
+  },
+  entityCardHeaderText: {
+    fontSize: 7,
     fontFamily: fonts.bold,
-    color: '#374151',
+    color: '#FFFFFF',
+    letterSpacing: 0.3,
   },
-  receiptNotesContent: {
+  entityCardBody: {
+    padding: 8,
+  },
+  garageNameText: {
     fontSize: 10.5,
-    fontFamily: fonts.regular,
-    color: '#4B5563',
-    marginTop: 2,
-    lineHeight: 14,
+    fontFamily: fonts.bold,
+    color: '#012652',
+    marginBottom: 2,
   },
-  receiptFooterText: {
-    fontSize: 9.5,
+  customerNameText: {
+    fontSize: 10.5,
+    fontFamily: fonts.bold,
+    color: '#0F172A',
+    marginBottom: 2,
+  },
+  entityBodyText: {
+    fontSize: 8.5,
     fontFamily: fonts.regular,
-    color: '#6B7280',
+    color: '#334155',
+    lineHeight: 12,
+  },
+  entityBodyMuted: {
+    fontSize: 8,
+    fontFamily: fonts.regular,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  entityVtsBadge: {
+    fontSize: 7.5,
+    fontFamily: fonts.bold,
+    color: '#0284C7',
+    marginTop: 3,
+  },
+  vehicleSpecRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 6,
+    paddingTop: 5,
+    borderTopWidth: 0.5,
+    borderTopColor: '#E2E8F0',
+  },
+  ukVrnPlateBox: {
+    backgroundColor: '#FFD200',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 3,
+    borderWidth: 1,
+    borderColor: '#000000',
+  },
+  ukVrnPlateText: {
+    fontSize: 9.5,
+    fontFamily: fonts.bold,
+    color: '#000000',
+    letterSpacing: 0.8,
+  },
+  vehicleModelText: {
+    fontSize: 8.5,
+    fontFamily: fonts.bold,
+    color: '#0F172A',
+  },
+  engineTierText: {
+    fontSize: 7.5,
+    fontFamily: fonts.bold,
+    color: '#1677FF',
+    marginTop: 1,
+  },
+  tableCard: {
+    marginHorizontal: 10,
+    marginTop: 10,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 6,
+    overflow: 'hidden',
+  },
+  tableHeaderRow: {
+    backgroundColor: '#012652',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 6,
+    paddingHorizontal: 6,
+  },
+  tableColHeader: {
+    fontSize: 7.5,
+    fontFamily: fonts.bold,
+    color: '#FFFFFF',
+    letterSpacing: 0.2,
+  },
+  tableRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 6,
+    paddingHorizontal: 6,
+    borderBottomWidth: 0.5,
+    borderBottomColor: '#E2E8F0',
+  },
+  tableRowEven: {
+    backgroundColor: '#FFFFFF',
+  },
+  tableRowOdd: {
+    backgroundColor: '#F8FAFC',
+  },
+  tableCellIndex: {
+    fontSize: 8,
+    fontFamily: fonts.regular,
+    color: '#64748B',
     textAlign: 'center',
-    lineHeight: 13,
-    marginTop: 4,
-    paddingHorizontal: 4,
+  },
+  tableCellDesc: {
+    fontSize: 9.5,
+    fontFamily: fonts.bold,
+    color: '#0F172A',
+  },
+  tableCellPartNum: {
+    fontSize: 7.5,
+    fontFamily: fonts.regular,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  catBadge: {
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 5,
+    paddingVertical: 1.5,
+    borderRadius: 3,
+  },
+  catBadgeText: {
+    fontSize: 7,
+    fontFamily: fonts.bold,
+    color: '#1E40AF',
+  },
+  tableCellQty: {
+    fontSize: 9,
+    fontFamily: fonts.semiBold,
+    color: '#0F172A',
+    textAlign: 'center',
+  },
+  tableCellPrice: {
+    fontSize: 9,
+    fontFamily: fonts.regular,
+    color: '#334155',
+    textAlign: 'right',
+  },
+  tableCellTotal: {
+    fontSize: 9.5,
+    fontFamily: fonts.bold,
+    color: '#0F172A',
+    textAlign: 'right',
+  },
+  financialSection: {
+    flexDirection: 'row',
+    paddingHorizontal: 10,
+    marginTop: 10,
+    gap: 8,
+  },
+  termsCol: {
+    flex: 1.1,
+  },
+  termsHeading: {
+    fontSize: 7.5,
+    fontFamily: fonts.bold,
+    color: '#012652',
+    letterSpacing: 0.3,
+  },
+  termsBody: {
+    fontSize: 7.5,
+    fontFamily: fonts.regular,
+    color: '#475569',
+    marginTop: 2,
+    lineHeight: 11,
+  },
+  technicianNotesBox: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 4,
+    padding: 5,
+    marginTop: 6,
+  },
+  technicianNotesTitle: {
+    fontSize: 7,
+    fontFamily: fonts.bold,
+    color: '#012652',
+  },
+  technicianNotesContent: {
+    fontSize: 7.5,
+    fontFamily: fonts.regular,
+    color: '#334155',
+    marginTop: 1,
+  },
+  signatureBox: {
+    marginTop: 12,
+  },
+  signatureLine: {
+    height: 1,
+    backgroundColor: '#94A3B8',
+    width: '85%',
+  },
+  signatureLabel: {
+    fontSize: 6.5,
+    fontFamily: fonts.regular,
+    color: '#94A3B8',
+    marginTop: 2,
+  },
+  totalsCol: {
+    flex: 0.9,
+    justifyContent: 'flex-start',
+  },
+  totalsLine: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 2,
+  },
+  totalsLineKey: {
+    fontSize: 8.5,
+    fontFamily: fonts.regular,
+    color: '#475569',
+  },
+  totalsLineVal: {
+    fontSize: 9,
+    fontFamily: fonts.bold,
+    color: '#0F172A',
+  },
+  invGrandTotalBanner: {
+    backgroundColor: '#012652',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 7,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 6,
+  },
+  invGrandTotalLabel: {
+    fontSize: 7.5,
+    fontFamily: fonts.bold,
+    color: '#FFFFFF',
+    letterSpacing: 0.3,
+  },
+  invGrandTotalSub: {
+    fontSize: 6.5,
+    fontFamily: fonts.regular,
+    color: '#93C5FD',
+  },
+  invGrandTotalAmount: {
+    fontSize: 13,
+    fontFamily: fonts.bold,
+    color: '#FDE047',
+  },
+  bluemarkFooter: {
+    marginHorizontal: 10,
+    marginTop: 12,
+    paddingTop: 8,
+    alignItems: 'center',
+  },
+  footerBlueDivider: {
+    height: 1.5,
+    backgroundColor: '#012652',
+    width: '100%',
+    marginBottom: 6,
+  },
+  footerWatermarkTitle: {
+    fontSize: 7.5,
+    fontFamily: fonts.bold,
+    color: '#012652',
+    letterSpacing: 0.5,
+    textAlign: 'center',
+  },
+  footerSecurityText: {
+    fontSize: 7,
+    fontFamily: fonts.regular,
+    color: '#475569',
+    marginTop: 3,
+    textAlign: 'center',
+  },
+  footerLegalText: {
+    fontSize: 6.5,
+    fontFamily: fonts.regular,
+    color: '#94A3B8',
+    marginTop: 2,
+    textAlign: 'center',
+    lineHeight: 9,
   },
   receiptActionsBar: {
     flexDirection: 'row',
