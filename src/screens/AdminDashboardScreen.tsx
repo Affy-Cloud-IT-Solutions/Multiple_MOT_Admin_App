@@ -695,13 +695,17 @@ export default function AdminDashboardScreen({ navigation }: any) {
           </View>
         ) : (
           bookedMots.slice(0, 5).map((booking) => {
-            const cleanMake = (booking.makeModel || 'Vehicle')
+            const rawMakeClean = (booking.makeModel || '')
+              .replace(/\[.*?\]/g, '')
+              .split(' | Mobility:')[0]
               .split(' (Slot:')[0]
-              ?.split(' at ')[0]
-              ?.split(' - Slot:')[0]
-              ?.split(' - MOT Slot:')[0]
-              ?.split(' - Workshop Drop-off')[0]
-              ?.trim();
+              .split(' at ')[0]
+              .split(' - Slot:')[0]
+              .split(' - MOT Slot:')[0]
+              .split(' - Workshop Drop-off')[0]
+              .trim();
+            const cleanMake = rawMakeClean || booking.serviceName || 'Customer Vehicle';
+            const vrnDisplay = (booking.registrationNumber || (booking as any).vrn || '').trim().toUpperCase();
 
             const isMot = booking.hasMot !== false && (
               booking.hasMot === true ||
@@ -761,9 +765,15 @@ export default function AdminDashboardScreen({ navigation }: any) {
               >
                 <View style={styles.bookingCardHeader}>
                   <View style={styles.vehicleInfo}>
-                    <View style={styles.plate}>
-                      <Text style={styles.plateText}>{booking.registrationNumber}</Text>
-                    </View>
+                    {vrnDisplay ? (
+                      <View style={styles.plate}>
+                        <Text style={styles.plateText}>{vrnDisplay}</Text>
+                      </View>
+                    ) : (
+                      <View style={[styles.plate, { backgroundColor: theme.colors.border, borderColor: theme.colors.placeholder }]}>
+                        <Text style={[styles.plateText, { color: theme.colors.placeholder }]}>NO VRN</Text>
+                      </View>
+                    )}
                     <Text style={[styles.vehicleName, { color: theme.colors.text }]} numberOfLines={1}>
                       {cleanMake}
                     </Text>

@@ -241,7 +241,7 @@ export default function SuperAdminGaragesScreen({ navigation }: any) {
     const gId = selectedGarage.id || selectedGarage._id || '';
     Alert.alert(
       'Apply Standard UK Rates? 🇬🇧',
-      `Reset ${selectedGarage.name}'s servicing matrix, MOT combo rules, and delivery fees to standard UK benchmark rates?`,
+      `Reset ${selectedGarage.name}'s servicing matrix, MOT rate, and delivery fees to standard UK benchmark rates?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -1251,9 +1251,9 @@ export default function SuperAdminGaragesScreen({ navigation }: any) {
                           </Text>
                         </View>
                         <View style={{ flex: 1, minWidth: '45%', backgroundColor: theme.colors.background, padding: 6, borderRadius: 6 }}>
-                          <Text style={{ fontFamily: fonts.regular, fontSize: 10.5, color: theme.colors.placeholder }}>MOT (Standalone / Combo)</Text>
+                          <Text style={{ fontFamily: fonts.regular, fontSize: 10.5, color: theme.colors.placeholder }}>Class 4 MOT</Text>
                           <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: '#10B981' }}>
-                            £{garagePricing?.mot?.standalonePrice || 54.85} / £{garagePricing?.mot?.comboWithFullMajor || 34.85}
+                            £{garagePricing?.mot?.standalonePrice || 54.85}
                           </Text>
                         </View>
                       </View>

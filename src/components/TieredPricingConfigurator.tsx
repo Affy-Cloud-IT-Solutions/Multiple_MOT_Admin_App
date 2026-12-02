@@ -39,7 +39,6 @@ export interface TieredPricingConfiguratorProps {
   garageId?: string;
   pricing: GaragePricing;
   onChange: (updated: GaragePricing) => void;
-  onApplyStandardRates?: () => void;
   isSaving?: boolean;
   onSave?: () => void;
   showSaveButton?: boolean;
@@ -129,7 +128,6 @@ export default function TieredPricingConfigurator({
   garageId: propGarageId,
   pricing,
   onChange,
-  onApplyStandardRates,
   isSaving = false,
   onSave,
   showSaveButton = false,
@@ -260,28 +258,6 @@ export default function TieredPricingConfigurator({
     });
   };
 
-  const handleApplyDefaults = () => {
-    Alert.alert(
-      'Apply UK Benchmark Rates? 🇬🇧',
-      'This will populate all 6 engine displacement brackets, MOT combo rates (£20 discount), delivery fees, and labour rates matching BookMyGarage UK industry benchmarks.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Apply Standard Rates',
-          onPress: () => {
-            if (onApplyStandardRates) {
-              onApplyStandardRates();
-            } else {
-              onChange({
-                ...DEFAULT_UK_BENCHMARK_PRICING,
-              });
-            }
-          },
-        },
-      ]
-    );
-  };
-
   // Quick Adjustment tools
   const handleQuickPercentAdjust = (percent: number) => {
     Alert.alert(
@@ -338,7 +314,7 @@ export default function TieredPricingConfigurator({
     );
   };
 
-  const handleMotChange = (field: 'class4Standalone' | 'comboWithFullMajor' | 'comboWithInterim', rawVal: string) => {
+  const handleMotChange = (field: 'class4Standalone', rawVal: string) => {
     const sanitized = rawVal.replace(/[^0-9.]/g, '');
     const num = parseFloat(sanitized) || 0;
     const validNum = Math.max(0, num);
@@ -600,14 +576,11 @@ export default function TieredPricingConfigurator({
   const delivery = pricing.delivery || DEFAULT_UK_BENCHMARK_PRICING.delivery!;
   const labourRates = pricing.labourRates || { mechanical: 60, ev: 75 };
 
-  const fullMajorSaving = Math.max(0, (mot.class4Standalone || 54.85) - (mot.comboWithFullMajor || 34.85));
-  const interimSaving = Math.max(0, (mot.class4Standalone || 54.85) - (mot.comboWithInterim || 39.85));
-
   const activeMeta = CC_BRACKET_META.find((m) => m.key === selectedBracket) || CC_BRACKET_META[2];
 
   return (
     <View style={styles.container}>
-      {/* Top Banner: Clear, Non-cramped Header with Quick Standard Benchmark Button */}
+      {/* Top Banner: Header */}
       <View style={[styles.presetBanner, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
         <View style={styles.presetBannerContent}>
           <View style={styles.presetTitleRow}>
@@ -619,19 +592,10 @@ export default function TieredPricingConfigurator({
                 UK Benchmark Pricing
               </Text>
               <Text style={[styles.presetBannerSub, { color: theme.colors.placeholder }]} numberOfLines={2}>
-                Set rates for 6 engine bands, MOT combos & extra services.
+                Set rates for 6 engine bands, MOT test & extra services.
               </Text>
             </View>
           </View>
-
-          <TouchableOpacity
-            style={[styles.applyDefaultBtn, { backgroundColor: theme.colors.primary + '15', borderColor: theme.colors.primary + '40' }]}
-            onPress={handleApplyDefaults}
-            activeOpacity={0.7}
-          >
-            <MaterialCommunityIcons name="lightning-bolt" size={14} color={theme.colors.primary} style={{ marginRight: 4 }} />
-            <Text style={[styles.applyDefaultBtnText, { color: theme.colors.primary }]}>Reset to UK Standards</Text>
-          </TouchableOpacity>
         </View>
       </View>
 
@@ -742,7 +706,7 @@ export default function TieredPricingConfigurator({
                 { color: activeSection === 'mot' ? '#FFFFFF' : theme.colors.text },
               ]}
             >
-              MOT & Combos
+              MOT Test
             </Text>
           </TouchableOpacity>
 
@@ -1123,9 +1087,9 @@ export default function TieredPricingConfigurator({
                 <MaterialCommunityIcons name="shield-check" size={22} color={theme.colors.primary} />
               </View>
               <View style={{ flex: 1, marginLeft: 10 }}>
-                <Text style={[styles.cardHeaderTitle, { color: theme.colors.text }]}>Class 4 MOT & Combos</Text>
+                <Text style={[styles.cardHeaderTitle, { color: theme.colors.text }]}>Class 4 MOT Test</Text>
                 <Text style={[styles.cardHeaderSub, { color: theme.colors.placeholder }]}>
-                  Upsell discounts when customers book MOT alongside routine servicing.
+                  Configure your standard Class 4 MOT test price.
                 </Text>
               </View>
             </View>
@@ -1134,7 +1098,7 @@ export default function TieredPricingConfigurator({
             <View style={[styles.motItemBox, { backgroundColor: isDarkMode ? '#1E293B' : '#F8FAFC', borderColor: theme.colors.border }]}>
               <View style={styles.motItemTop}>
                 <View style={{ flex: 1, marginRight: 10 }}>
-                  <Text style={[styles.motItemTitle, { color: theme.colors.text }]}>Standalone Class 4 MOT</Text>
+                  <Text style={[styles.motItemTitle, { color: theme.colors.text }]}>Class 4 MOT Price</Text>
                   <Text style={[styles.motItemDesc, { color: theme.colors.placeholder }]}>
                     Standard DVSA government maximum is £54.85
                   </Text>
@@ -1147,74 +1111,6 @@ export default function TieredPricingConfigurator({
                     value={String(mot.class4Standalone || '')}
                     onChangeText={(val) => handleMotChange('class4Standalone', val)}
                     placeholder="54.85"
-                    placeholderTextColor={theme.colors.placeholder}
-                    selectTextOnFocus
-                  />
-                </View>
-              </View>
-            </View>
-
-            {/* Combo with Full or Major Service */}
-            <View style={[styles.motItemBox, { backgroundColor: isDarkMode ? '#1E293B' : '#F8FAFC', borderColor: theme.colors.border }]}>
-              <View style={styles.motItemTop}>
-                <View style={{ flex: 1, marginRight: 10 }}>
-                  <Text style={[styles.motItemTitle, { color: theme.colors.text }]}>MOT + Full or Major Service</Text>
-                  {fullMajorSaving > 0 && (
-                    <View style={styles.savingPillRow}>
-                      <View style={[styles.savingTag, { backgroundColor: '#10B9811C' }]}>
-                        <MaterialCommunityIcons name="tag-outline" size={11} color="#10B981" style={{ marginRight: 3 }} />
-                        <Text style={[styles.savingTagText, { color: '#10B981' }]}>
-                          Customer Saves £{fullMajorSaving.toFixed(2)}
-                        </Text>
-                      </View>
-                    </View>
-                  )}
-                  <Text style={[styles.motItemDesc, { color: theme.colors.placeholder }]}>
-                    Prominently upsold when customer books Full or Major service
-                  </Text>
-                </View>
-                <View style={[styles.priceInputWrap, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
-                  <Text style={[styles.currencySymbol, { color: theme.colors.primary }]}>£</Text>
-                  <TextInput
-                    style={[styles.priceInput, { color: theme.colors.text }]}
-                    keyboardType="decimal-pad"
-                    value={String(mot.comboWithFullMajor || '')}
-                    onChangeText={(val) => handleMotChange('comboWithFullMajor', val)}
-                    placeholder="34.85"
-                    placeholderTextColor={theme.colors.placeholder}
-                    selectTextOnFocus
-                  />
-                </View>
-              </View>
-            </View>
-
-            {/* Combo with Interim Service */}
-            <View style={[styles.motItemBox, { backgroundColor: isDarkMode ? '#1E293B' : '#F8FAFC', borderColor: theme.colors.border }]}>
-              <View style={styles.motItemTop}>
-                <View style={{ flex: 1, marginRight: 10 }}>
-                  <Text style={[styles.motItemTitle, { color: theme.colors.text }]}>MOT + Interim Service</Text>
-                  {interimSaving > 0 && (
-                    <View style={styles.savingPillRow}>
-                      <View style={[styles.savingTag, { backgroundColor: '#10B9811C' }]}>
-                        <MaterialCommunityIcons name="tag-outline" size={11} color="#10B981" style={{ marginRight: 3 }} />
-                        <Text style={[styles.savingTagText, { color: '#10B981' }]}>
-                          Customer Saves £{interimSaving.toFixed(2)}
-                        </Text>
-                      </View>
-                    </View>
-                  )}
-                  <Text style={[styles.motItemDesc, { color: theme.colors.placeholder }]}>
-                    Special combo discount when booked alongside Interim service
-                  </Text>
-                </View>
-                <View style={[styles.priceInputWrap, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
-                  <Text style={[styles.currencySymbol, { color: theme.colors.primary }]}>£</Text>
-                  <TextInput
-                    style={[styles.priceInput, { color: theme.colors.text }]}
-                    keyboardType="decimal-pad"
-                    value={String(mot.comboWithInterim || '')}
-                    onChangeText={(val) => handleMotChange('comboWithInterim', val)}
-                    placeholder="39.85"
                     placeholderTextColor={theme.colors.placeholder}
                     selectTextOnFocus
                   />
@@ -1964,17 +1860,7 @@ export default function TieredPricingConfigurator({
               return;
             }
             if (motStandalone > 54.85) {
-              Alert.alert('DVSA Statutory Limit', `Class 4 MOT standalone price (£${motStandalone.toFixed(2)}) exceeds the official UK DVSA maximum statutory fee of £54.85.`);
-              return;
-            }
-
-            const motCombo = Number(pricing.mot?.comboWithFullMajor ?? (pricing.mot as any)?.comboPriceWithService ?? 34.85);
-            if (isNaN(motCombo) || motCombo < 0) {
-              Alert.alert('Validation Error', 'Please enter a valid price for MOT Combo.');
-              return;
-            }
-            if (motCombo > motStandalone) {
-              Alert.alert('Validation Error', `MOT Combo price (£${motCombo.toFixed(2)}) cannot exceed the standalone MOT price (£${motStandalone.toFixed(2)}). Combo rate must be discounted.`);
+              Alert.alert('DVSA Statutory Limit', `Class 4 MOT price (£${motStandalone.toFixed(2)}) exceeds the official UK DVSA maximum statutory fee of £54.85.`);
               return;
             }
 

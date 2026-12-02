@@ -928,7 +928,9 @@ export default function AdminSlotsScreen({ navigation, route }: any) {
 
                     {/* UK Yellow License Plate */}
                     <View style={styles.regPlateBadge}>
-                      <Text style={styles.regPlateText}>{b.registrationNumber}</Text>
+                      <Text style={styles.regPlateText}>
+                        {(b.registrationNumber || (b as any).vrn || 'NO VRN').trim().toUpperCase() || 'NO VRN'}
+                      </Text>
                     </View>
 
                     {/* Bay Tag or Drop-off pill */}
@@ -1517,7 +1519,9 @@ export default function AdminSlotsScreen({ navigation, route }: any) {
               <View style={styles.bookingItemHeader}>
                 {/* UK Yellow License Plate */}
                 <View style={styles.regPlateBadge}>
-                  <Text style={styles.regPlateText}>{b.registrationNumber}</Text>
+                  <Text style={styles.regPlateText}>
+                    {(b.registrationNumber || (b as any).vrn || 'NO VRN').trim().toUpperCase() || 'NO VRN'}
+                  </Text>
                 </View>
 
                 {/* Status Pill */}

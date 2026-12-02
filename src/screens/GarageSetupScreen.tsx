@@ -817,14 +817,14 @@ export default function GarageSetupScreen({ route, navigation }: any) {
 
       await selectCatalogServices(garageId, selectedCatalogPayload);
 
-      // 2. Persist 6-Tier CC Routine Servicing, MOT Combos, Delivery & Labour (merges routine CC tiers cleanly)
+      // 2. Persist 6-Tier CC Routine Servicing, MOT, Delivery & Labour (merges routine CC tiers cleanly)
       await updateGaragePricing(garageId, pricing);
 
       await AsyncStorage.setItem(`garage_srv_${garageId}`, 'true');
       await fetchCurrentGarage();
       Alert.alert(
         'Services & CC Pricing Saved! 🏷️',
-        'Saved your Super Admin catalog selections (with CC pricing), 6-tier routine servicing rates, MOT combos, and mobility options.'
+        'Saved your Super Admin catalog selections (with CC pricing), 6-tier routine servicing rates, MOT pricing, and mobility options.'
       );
       setActiveTab('documents');
     } catch (err: any) {
@@ -1439,7 +1439,6 @@ export default function GarageSetupScreen({ route, navigation }: any) {
               garageId={currentGarage?.id || currentGarage?._id || user?.garageId}
               pricing={pricing}
               onChange={setPricing}
-              onApplyStandardRates={() => setPricing({ ...DEFAULT_UK_BENCHMARK_PRICING })}
               catalogGroups={catalog || []}
               catalogSelections={catalogSelections}
               onCatalogSelectionsChange={setCatalogSelections}

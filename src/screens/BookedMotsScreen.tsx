@@ -257,7 +257,7 @@ const monthNames = [
 
 export default function BookedMotsScreen({ navigation }: any) {
   const { theme } = useAppTheme();
-  const { alerts, customers, approveAlert, acknowledgeAlert, rejectAlert, cancelBooking, startServiceBooking, refreshData } = useAppValues();
+  const { alerts, customers, approveAlert, acknowledgeAlert, rejectAlert, cancelBooking, startServiceBooking, updateInvoicePayment, refreshData } = useAppValues();
   const [refreshing, setRefreshing] = useState(false);
   const [loadingAction, setLoadingAction] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -287,6 +287,36 @@ export default function BookedMotsScreen({ navigation }: any) {
   const openJobSheet = (item: any) => {
     setSelectedJobSheetItem(item);
     setJobSheetVisible(true);
+  };
+
+  const handleMarkPaidBooking = (item: any) => {
+    const bId = item.id || item._id;
+    if (!item.invoiceId) {
+      openJobSheet(item);
+      return;
+    }
+    const amt = item.invoiceTotal ? `£${Number(item.invoiceTotal).toFixed(2)}` : '';
+    Alert.alert(
+      'Mark Payment Received?',
+      `Confirm customer has paid ${amt ? `${amt} ` : ''}at the garage for ${item.registrationNumber || 'this vehicle'}?\n\nThis will update status to PAID and email the customer a payment receipt.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Yes, Mark Paid',
+          onPress: async () => {
+            setLoadingAction(`pay_${bId}`);
+            try {
+              await updateInvoicePayment(item.invoiceId, { paymentStatus: 'Paid', paymentMethod: 'Cash' });
+              Alert.alert('Payment Confirmed ✓', 'Invoice marked as Paid and confirmation email sent to customer.');
+            } catch (err: any) {
+              Alert.alert('Update Failed', err?.message || 'Could not update payment status.');
+            } finally {
+              setLoadingAction(null);
+            }
+          },
+        },
+      ]
+    );
   };
 
   // Filter alerts of type BOOKED
@@ -803,6 +833,7 @@ export default function BookedMotsScreen({ navigation }: any) {
             let cleanMake = 'Vehicle';
             if (typeof anyItem.makeModel === 'string' && anyItem.makeModel.trim()) {
               cleanMake = anyItem.makeModel
+                .replace(/\[.*?\]/g, '')
                 .split(' | Mobility:')[0]
                 .split(' (Slot:')[0]
                 .split(' at ')[0]
@@ -824,9 +855,12 @@ export default function BookedMotsScreen({ navigation }: any) {
                   ? anyItem.makeModel.split('Mobility: ')[1]?.trim()
                   : null);
 
-            const vrnText = typeof anyItem.registrationNumber === 'string' && anyItem.registrationNumber.trim()
-              ? anyItem.registrationNumber.toUpperCase()
-              : (typeof anyItem.vrn === 'string' && anyItem.vrn.trim() ? anyItem.vrn.toUpperCase() : 'VRN');
+            const rawVrn =
+              (typeof anyItem.registrationNumber === 'string' && anyItem.registrationNumber.trim()) ||
+              (typeof anyItem.vrn === 'string' && anyItem.vrn.trim()) ||
+              (typeof anyItem.vehicle?.registrationNumber === 'string' && anyItem.vehicle.registrationNumber.trim()) ||
+              '';
+            const vrnText = rawVrn ? rawVrn.toUpperCase() : 'VRN';
 
             const isMot = isMotBooking(anyItem);
 
@@ -863,9 +897,15 @@ export default function BookedMotsScreen({ navigation }: any) {
                 {/* 1. Header: Plate + Vehicle Model + Status Pill */}
                 <View style={styles.bookingCardHeader}>
                   <View style={styles.vehicleHeaderLeft}>
-                    <View style={styles.plate}>
-                      <Text style={styles.plateText}>{vrnText}</Text>
-                    </View>
+                    {rawVrn ? (
+                      <View style={styles.plate}>
+                        <Text style={styles.plateText}>{vrnText}</Text>
+                      </View>
+                    ) : (
+                      <View style={[styles.plate, { backgroundColor: theme.colors.border, borderColor: theme.colors.placeholder }]}>
+                        <Text style={[styles.plateText, { color: theme.colors.placeholder }]}>NO VRN</Text>
+                      </View>
+                    )}
                     <Text style={[styles.vehicleModelText, { color: theme.colors.text }]} numberOfLines={1}>
                       {cleanMake}
                     </Text>
@@ -1203,19 +1243,64 @@ export default function BookedMotsScreen({ navigation }: any) {
                   </View>
                 )}
 
-                {/* 12. Action Buttons (Completed -> View/Edit Invoice) */}
+                {/* 12. Action Buttons (Completed -> Payment Status Pill + 1-tap Mark Paid + View/Edit Invoice) */}
                 {isCompleted && (
-                  <View style={[styles.cardActionsRow, { justifyContent: 'flex-end', marginTop: 4 }]}>
-                    <TouchableOpacity
-                      onPress={() => openJobSheet(item)}
-                      style={[styles.cardActionBtnCompact, { backgroundColor: '#059669', borderColor: '#059669', marginRight: 6 }]}
-                      activeOpacity={0.7}
-                    >
-                      <MaterialCommunityIcons name="receipt" size={13} color="#FFFFFF" style={{ marginRight: 3 }} />
-                      <Text style={{ fontSize: 11, fontFamily: fonts.bold, color: '#FFFFFF' }}>
-                        {item.invoiceTotal ? `🧾 Receipt Slip (£${Number(item.invoiceTotal).toFixed(2)})` : '🧾 Receipt & Invoice'}
-                      </Text>
-                    </TouchableOpacity>
+                  <View style={[styles.cardActionsRow, { justifyContent: 'space-between', alignItems: 'center', marginTop: 4, flexWrap: 'wrap', gap: 6 }]}>
+                    {(item.hasInvoice || item.invoiceId || item.invoiceTotal) ? (
+                      <View
+                        style={{
+                          paddingHorizontal: 8,
+                          paddingVertical: 4,
+                          borderRadius: 6,
+                          borderWidth: 1,
+                          backgroundColor: item.paymentStatus === 'Paid' ? '#ECFDF5' : '#FFFBEB',
+                          borderColor: item.paymentStatus === 'Paid' ? '#10B981' : '#F59E0B',
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 10.5,
+                            fontFamily: fonts.bold,
+                            color: item.paymentStatus === 'Paid' ? '#047857' : '#B45309',
+                          }}
+                        >
+                          {item.paymentStatus === 'Paid' ? '✓ PAID' : '⏳ PAYMENT DUE'}
+                        </Text>
+                      </View>
+                    ) : <View />}
+
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      {item.paymentStatus !== 'Paid' && (item.invoiceId || item.hasInvoice) && (
+                        <TouchableOpacity
+                          onPress={() => handleMarkPaidBooking(item)}
+                          disabled={loadingAction !== null}
+                          style={[styles.cardActionBtnCompact, { backgroundColor: '#10B981', borderColor: '#10B981' }]}
+                          activeOpacity={0.75}
+                        >
+                          {loadingAction === `pay_${bookingId}` ? (
+                            <ActivityIndicator size="small" color="#FFFFFF" />
+                          ) : (
+                            <>
+                              <MaterialCommunityIcons name="check-decagram" size={13} color="#FFFFFF" style={{ marginRight: 3 }} />
+                              <Text style={{ fontSize: 11, fontFamily: fonts.bold, color: '#FFFFFF' }}>
+                                Mark Paid
+                              </Text>
+                            </>
+                          )}
+                        </TouchableOpacity>
+                      )}
+
+                      <TouchableOpacity
+                        onPress={() => openJobSheet(item)}
+                        style={[styles.cardActionBtnCompact, { backgroundColor: '#012652', borderColor: '#012652' }]}
+                        activeOpacity={0.7}
+                      >
+                        <MaterialCommunityIcons name="receipt" size={13} color="#FFFFFF" style={{ marginRight: 3 }} />
+                        <Text style={{ fontSize: 11, fontFamily: fonts.bold, color: '#FFFFFF' }}>
+                          {item.invoiceTotal ? `🧾 Receipt (£${Number(item.invoiceTotal).toFixed(2)})` : '🧾 Receipt & Invoice'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
                   </View>
                 )}
               </View>

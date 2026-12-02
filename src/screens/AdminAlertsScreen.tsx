@@ -379,10 +379,12 @@ export default function AdminAlertsScreen({ navigation }: any) {
                   ) : (
                     <View style={styles.vehicleRow}>
                       <View style={styles.plate}>
-                        <Text style={styles.plateText}>{item.registrationNumber}</Text>
+                        <Text style={styles.plateText}>
+                          {(item.registrationNumber || (item as any).vrn || 'VRN').toUpperCase()}
+                        </Text>
                       </View>
                       <Text style={[styles.makeModelText, { color: theme.colors.text }]}>
-                        {item.makeModel}
+                        {(item.makeModel || '').replace(/\[.*?\]/g, '').replace(/\s+/g, ' ').trim()}
                       </Text>
                     </View>
                   )}

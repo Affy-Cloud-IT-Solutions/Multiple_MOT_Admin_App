@@ -36,6 +36,7 @@ export default function JobSheetInvoiceModal({ visible, booking, onClose, onSucc
     fetchInventory,
     fetchBookingInvoice,
     saveBookingInvoice,
+    updateInvoicePayment,
     refreshData,
     token,
     currentGarage,
@@ -43,7 +44,10 @@ export default function JobSheetInvoiceModal({ visible, booking, onClose, onSucc
 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [markingPaid, setMarkingPaid] = useState(false);
+  const [invoiceId, setInvoiceId] = useState<string>('');
   const [invoiceNumber, setInvoiceNumber] = useState<string>('');
+  const [invoiceReg, setInvoiceReg] = useState<string>('');
   const [items, setItems] = useState<InvoiceLineItem[]>([]);
   const [notes, setNotes] = useState<string>('');
   const [vatRate, setVatRate] = useState<number>(20);
@@ -85,7 +89,9 @@ export default function JobSheetInvoiceModal({ visible, booking, onClose, onSucc
       const res = await fetchBookingInvoice(bookingId);
       if (res.invoice) {
         const inv = res.invoice;
+        setInvoiceId(inv._id || (inv as any).id || '');
         setInvoiceNumber(inv.invoiceNumber || '');
+        setInvoiceReg(inv.registrationNumber || '');
         setItems(Array.isArray(inv.items) ? inv.items : []);
         setNotes(inv.notes || booking?.serviceNotes || '');
         setVatRate(inv.vatRate ?? 20);
@@ -106,7 +112,9 @@ export default function JobSheetInvoiceModal({ visible, booking, onClose, onSucc
         if (inv.customerEmail) setInvoiceCustEmail(inv.customerEmail);
       } else if (res.provisional) {
         const prov = res.provisional;
+        setInvoiceId('');
         setInvoiceNumber('');
+        setInvoiceReg(prov.registrationNumber || '');
         setItems(prov.items || []);
         setNotes(booking?.serviceNotes || '');
         setVatRate(prov.vatRate ?? 20);
@@ -363,7 +371,9 @@ export default function JobSheetInvoiceModal({ visible, booking, onClose, onSucc
 
       const result = await saveBookingInvoice(bookingId, payload);
       const generatedInv = result.invoice;
+      setInvoiceId(generatedInv._id || (generatedInv as any).id || '');
       setInvoiceNumber(generatedInv.invoiceNumber);
+      setInvoiceStatus(generatedInv.status || (paymentStatus === 'Paid' ? 'Paid' : 'Issued'));
 
       if (options.markCompleted) {
         Alert.alert(
@@ -410,6 +420,47 @@ export default function JobSheetInvoiceModal({ visible, booking, onClose, onSucc
       Alert.alert('Save Failed', error?.message || 'Could not save invoice.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  // 1-tap Mark Paid directly from Preview bar
+  const handleMarkAsPaid = async () => {
+    if (paymentStatus === 'Paid' || markingPaid) return;
+    setMarkingPaid(true);
+    try {
+      if (invoiceId) {
+        await updateInvoicePayment(invoiceId, { paymentStatus: 'Paid', paymentMethod: 'Cash' });
+      } else if (bookingId) {
+        const payload = {
+          items,
+          notes,
+          vatRate,
+          discountType,
+          discountValue: parseFloat(discountInputValue) || 0,
+          discountAmount,
+          paymentStatus: 'Paid',
+          paymentMethod: 'Cash',
+          status: 'Paid',
+          markServiceStarted: false,
+          markServiceCompleted: isCompleted,
+        };
+        const result = await saveBookingInvoice(bookingId, payload);
+        if (result?.invoice) {
+          setInvoiceId(result.invoice._id || (result.invoice as any).id || '');
+          setInvoiceNumber(result.invoice.invoiceNumber || invoiceNumber);
+        }
+      }
+      setPaymentStatus('Paid');
+      setInvoiceStatus('Paid');
+      if (onSuccess) onSuccess();
+      Alert.alert(
+        'Payment Confirmed ✓',
+        'Invoice marked as Paid and confirmation email sent to customer!'
+      );
+    } catch (err: any) {
+      Alert.alert('Payment Update Failed', err?.message || 'Could not mark invoice as paid.');
+    } finally {
+      setMarkingPaid(false);
     }
   };
 
@@ -492,7 +543,9 @@ export default function JobSheetInvoiceModal({ visible, booking, onClose, onSucc
     return Array.from(set);
   }, [inventoryItems]);
 
-  const regText = booking?.registrationNumber || booking?.vrn || 'Vehicle';
+  const regText = String(
+    invoiceReg || booking?.registrationNumber || booking?.vrn || booking?.vehicle?.registrationNumber || 'VRN'
+  ).toUpperCase();
   const makeModelText = booking?.makeModel || '';
   const customerName =
     booking?.customerName ||
@@ -854,13 +907,31 @@ export default function JobSheetInvoiceModal({ visible, booking, onClose, onSucc
 
               {/* Invoice View Bottom Action Bar */}
               <View style={[styles.receiptActionsBar, { borderTopColor: theme.colors.border }]}>
+                {paymentStatus !== 'Paid' ? (
+                  <TouchableOpacity
+                    onPress={handleMarkAsPaid}
+                    disabled={markingPaid}
+                    style={[styles.receiptShareBtn, { backgroundColor: '#10B981', borderColor: '#10B981' }]}
+                    activeOpacity={0.8}
+                  >
+                    {markingPaid ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <>
+                        <MaterialCommunityIcons name="check-decagram" size={16} color="#FFFFFF" style={{ marginRight: 4 }} />
+                        <Text style={[styles.receiptShareBtnText, { color: '#FFFFFF' }]}>Mark Paid</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                ) : null}
+
                 <TouchableOpacity
                   onPress={handleDownloadReceipt}
                   style={[styles.receiptPrintBtn, { backgroundColor: '#012652' }]}
                   activeOpacity={0.8}
                 >
                   <MaterialCommunityIcons name="file-pdf-box" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
-                  <Text style={styles.receiptActionBtnText}>📥 Download Official A4 Invoice (PDF)</Text>
+                  <Text style={styles.receiptActionBtnText} numberOfLines={1}>📥 A4 PDF</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity

@@ -69,6 +69,8 @@ export interface AlertNotification {
   invoiceId?: string;
   hasInvoice?: boolean;
   invoiceTotal?: number;
+  paymentStatus?: 'Pending' | 'Paid' | 'Partially Paid';
+  paidAt?: string | null;
   mobilityOption?: 'dropOff' | 'collectAndDeliver' | 'courtesyCar';
   deliveryFee?: number;
   engineBracket?: string;
@@ -243,8 +245,6 @@ export const DEFAULT_UK_BENCHMARK_PRICING: GaragePricing = {
   mot: {
     enabled: true,
     class4Standalone: 54.85,
-    comboWithFullMajor: 34.85,
-    comboWithInterim: 39.85,
   },
   delivery: {
     dropOff: { enabled: true, price: 0, leadDays: 0, maxMiles: 15 },
@@ -2538,6 +2538,22 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
       if (!res.ok) {
         throw new Error(data.error || 'Failed to save invoice');
       }
+      if (data.invoice) {
+        setAlerts((prev) =>
+          prev.map((a) =>
+            String(a.id || a._id) === String(bookingId)
+              ? {
+                  ...a,
+                  invoiceId: data.invoice._id || a.invoiceId,
+                  hasInvoice: true,
+                  invoiceTotal: data.invoice.grandTotal ?? a.invoiceTotal,
+                  paymentStatus: data.invoice.paymentStatus || a.paymentStatus,
+                  paidAt: data.invoice.paidAt ?? a.paidAt,
+                }
+              : a
+          )
+        );
+      }
       // Refresh inventory items, stats, and alerts after parts stock deduction
       Promise.all([
         refreshData(),
@@ -2562,7 +2578,27 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
       if (!res.ok) {
         throw new Error(data.error || 'Failed to update payment');
       }
-      return data.invoice;
+      const updatedInv = data.invoice;
+      const targetBookingId = updatedInv?.bookingId ? String(updatedInv.bookingId) : null;
+      if (updatedInv) {
+        setAlerts((prev) =>
+          prev.map((a) => {
+            const matchesBooking = targetBookingId && String(a.id || a._id) === targetBookingId;
+            const matchesInv = String(a.invoiceId || '') === String(updatedInv._id || invoiceId);
+            if (!matchesBooking && !matchesInv) return a;
+            return {
+              ...a,
+              invoiceId: updatedInv._id || a.invoiceId,
+              hasInvoice: true,
+              invoiceTotal: updatedInv.grandTotal ?? a.invoiceTotal,
+              paymentStatus: updatedInv.paymentStatus || paymentData.paymentStatus as any,
+              paidAt: updatedInv.paidAt ?? null,
+            };
+          })
+        );
+      }
+      refreshData().catch(() => {});
+      return updatedInv;
     } catch (err) {
       console.error('[DATA CONTEXT] updateInvoicePayment error:', err);
       throw err;

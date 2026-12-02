@@ -153,7 +153,7 @@ export default function AdminServicesScreen({ navigation }: any) {
 
       Alert.alert(
         'Pricing & Services Saved! 🏷️',
-        'Updated 6-tier CC matrix, Super Admin catalog selections (with CC pricing), MOT combos, and delivery options.'
+        'Updated 6-tier CC matrix, Super Admin catalog selections (with CC pricing), MOT pricing, and delivery options.'
       );
     } catch (e: any) {
       Alert.alert('Save Error', e.message || 'Failed to save pricing rates.');
@@ -206,7 +206,6 @@ export default function AdminServicesScreen({ navigation }: any) {
               garageId={selectedGarageId || myGarageId}
               pricing={pricing}
               onChange={setPricing}
-              onApplyStandardRates={() => setPricing({ ...DEFAULT_UK_BENCHMARK_PRICING })}
               catalogGroups={catalogGroups}
               catalogSelections={catalogSelections}
               onCatalogSelectionsChange={setCatalogSelections}
