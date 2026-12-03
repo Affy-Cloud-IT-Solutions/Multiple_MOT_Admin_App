@@ -101,6 +101,7 @@ function buildServiceItems(catalog: ServiceCatalogGroup[], garage: any) {
 
   let notOffered = 0;
   saved.forEach((svc, idx) => {
+    if (svc.isCustom) return; // Garage custom services live in Custom Services and are always preserved across catalog saves
     if (items.some(item => normaliseName(item.name) === normaliseName(svc.name))) return;
     const group = findCatalogGroup(catalog, svc.category);
     if (!group) {

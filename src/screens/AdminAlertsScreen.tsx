@@ -69,14 +69,22 @@ export default function AdminAlertsScreen({ navigation }: any) {
     return a.type === 'BOOKED';
   });
 
+  const extractId = (val: any): string => {
+    if (!val) return '';
+    if (typeof val === 'object') return String(val._id || val.id || '');
+    return String(val);
+  };
+
   const handleApprove = async (alertId: string, alertType: string) => {
     setLoadingAction(alertId);
     try {
       let message = 'Action approved successfully!';
       if (alertType === 'NEW_STATION') {
         const item = pendingAlerts.find(a => a.id === alertId);
-        if (item?.garageId && item?.stationId) {
-          await updateGarageStationStatus(item.garageId, item.stationId, 'Approved');
+        const gId = extractId(item?.garageId);
+        const sId = extractId(item?.stationId);
+        if (gId && sId) {
+          await updateGarageStationStatus(gId, sId, 'Approved');
           message = 'MOT Testing Station approved successfully! Daily booking slots are now active.';
         } else {
           await approveAlert(alertId);
@@ -84,16 +92,17 @@ export default function AdminAlertsScreen({ navigation }: any) {
         }
       } else if (alertType === 'CUSTOM_SERVICE') {
         const item = pendingAlerts.find(a => a.id === alertId);
-        if (item?.serviceId) {
-          await approveCustomService(item.serviceId);
-          message = `Custom service "${item.serviceName || 'Service'}" approved and live platform-wide!`;
+        const svcId = extractId(item?.serviceId);
+        if (svcId) {
+          await approveCustomService(svcId);
+          message = `Custom service "${item?.serviceName || 'Service'}" approved and live for customers!`;
         } else {
           await approveAlert(alertId);
           message = 'Custom service approved!';
         }
       } else if (alertType === 'GARAGE_REGISTRATION') {
         const item = pendingAlerts.find(a => a.id === alertId);
-        const gId = item?.garageId || (item as any)?.garage?.id || (item as any)?.garage?._id;
+        const gId = extractId(item?.garageId || (item as any)?.garage);
         if (gId && navigation?.navigate) {
           navigation.navigate('GarageVerificationReview', { garageId: gId });
           setLoadingAction(null);
@@ -108,7 +117,7 @@ export default function AdminAlertsScreen({ navigation }: any) {
         }
       } else if (alertType === 'GARAGE_DOCUMENT') {
         const item = pendingAlerts.find(a => a.id === alertId);
-        const gId = item?.garageId || (item as any)?.garage?.id || (item as any)?.garage?._id;
+        const gId = extractId(item?.garageId || (item as any)?.garage);
         if (gId && navigation?.navigate) {
           navigation.navigate('GarageVerificationReview', { garageId: gId });
           setLoadingAction(null);
@@ -152,23 +161,26 @@ export default function AdminAlertsScreen({ navigation }: any) {
     try {
       if (alertType === 'NEW_STATION') {
         const item = pendingAlerts.find(a => a.id === alertId);
-        if (item?.garageId && item?.stationId) {
-          await updateGarageStationStatus(item.garageId, item.stationId, 'Rejected', rejectionReason || 'Station request rejected by platform admin');
+        const gId = extractId(item?.garageId);
+        const sId = extractId(item?.stationId);
+        if (gId && sId) {
+          await updateGarageStationStatus(gId, sId, 'Rejected', rejectionReason || 'Station request rejected by platform admin');
         } else {
           await acknowledgeAlert(alertId);
         }
         Alert.alert('Rejected', 'Station request has been rejected.');
       } else if (alertType === 'CUSTOM_SERVICE') {
         const item = pendingAlerts.find(a => a.id === alertId);
-        if (item?.serviceId) {
-          await rejectCustomService(item.serviceId, rejectionReason || 'Does not meet platform service criteria');
+        const svcId = extractId(item?.serviceId);
+        if (svcId) {
+          await rejectCustomService(svcId, rejectionReason || 'Does not meet platform service criteria');
         } else {
           await acknowledgeAlert(alertId);
         }
         Alert.alert('Rejected', 'Custom service has been rejected.');
       } else if (alertType === 'GARAGE_REGISTRATION') {
         const item = pendingAlerts.find(a => a.id === alertId);
-        const gId = item?.garageId || (item as any)?.garage?.id || (item as any)?.garage?._id;
+        const gId = extractId(item?.garageId || (item as any)?.garage);
         if (gId) {
           await updateGarageStatus(gId, 'Rejected', 'Rejected', rejectionReason || 'Registration criteria not met.');
         }

@@ -144,9 +144,12 @@ export default function TieredPricingConfigurator({
     garages,
     fetchServiceCatalog,
     addGarageService,
+    updateGarageService,
     deleteGarageService,
     fetchCurrentGarage,
   } = useAppValues();
+
+  const isStaffReadOnly = user?.role === 'staff';
 
   const targetGarageId =
     propGarageId ||
@@ -168,9 +171,11 @@ export default function TieredPricingConfigurator({
   const [catalogSearch, setCatalogSearch] = useState<string>('');
   const [expandedServiceIds, setExpandedServiceIds] = useState<Record<string, boolean>>({});
 
-  // Custom Service Submission Form state (requires Super Admin Approval)
+  // Custom Service Submission / Edit Form state (requires Super Admin Approval)
   const [showCustomForm, setShowCustomForm] = useState(false);
+  const [editingCustomService, setEditingCustomService] = useState<any | null>(null);
   const [customName, setCustomName] = useState('');
+  const [customCategory, setCustomCategory] = useState('Custom');
   const [customDesc, setCustomDesc] = useState('');
   const [customDuration, setCustomDuration] = useState('60');
   const [customBasePrice, setCustomBasePrice] = useState('');
@@ -475,6 +480,31 @@ export default function TieredPricingConfigurator({
     [effectiveGarageServices]
   );
 
+  const customCategoryOptions = useMemo(() => {
+    const fromCatalog = (effectiveCatalog || [])
+      .map((g: any) => (g?.name || '').trim())
+      .filter((n: string) => Boolean(n) && n.toLowerCase() !== 'custom' && n.toLowerCase() !== 'others');
+    return ['Custom', ...Array.from(new Set(fromCatalog))];
+  }, [effectiveCatalog]);
+
+  const resetCustomForm = useCallback(() => {
+    setEditingCustomService(null);
+    setCustomName('');
+    setCustomCategory('Custom');
+    setCustomDesc('');
+    setCustomBasePrice('');
+    setCustomDuration('60');
+    setCustomCcEnabled(true);
+    setCustomCcValues({
+      up_to_1200: '',
+      '1201_to_1500': '',
+      '1501_to_2000': '',
+      '2001_to_2400': '',
+      '2401_to_3500': '',
+      '3501_plus': '',
+    });
+  }, []);
+
   const handleAutoScaleCustomForm = (overrideBase?: string) => {
     const base = parseFloat(overrideBase !== undefined ? overrideBase : customBasePrice) || 45;
     const scaled = buildScaledCcPricing(base, true);
@@ -488,6 +518,38 @@ export default function TieredPricingConfigurator({
     });
   };
 
+  const handleStartEditCustomService = (svc: any) => {
+    const cc = svc?.ccPricing || {};
+    const ccEnabled = Boolean(cc.enabled);
+    const baseNum = Number(svc?.price || 45);
+    setEditingCustomService(svc);
+    setCustomName(svc?.name || '');
+    setCustomCategory(svc?.category && svc.category !== 'Others' ? svc.category : 'Custom');
+    setCustomDesc(svc?.description || '');
+    setCustomDuration(String(svc?.duration || 60));
+    setCustomBasePrice(String(baseNum));
+    setCustomCcEnabled(ccEnabled);
+    if (ccEnabled) {
+      setCustomCcValues({
+        up_to_1200: String(cc.up_to_1200 ?? Math.round(baseNum * 0.85)),
+        '1201_to_1500': String(cc['1201_to_1500'] ?? Math.round(baseNum * 0.92)),
+        '1501_to_2000': String(cc['1501_to_2000'] ?? baseNum),
+        '2001_to_2400': String(cc['2001_to_2400'] ?? Math.round(baseNum * 1.1)),
+        '2401_to_3500': String(cc['2401_to_3500'] ?? Math.round(baseNum * 1.25)),
+        '3501_plus': String(cc['3501_plus'] ?? Math.round(baseNum * 1.45)),
+      });
+    } else {
+      handleAutoScaleCustomForm(String(baseNum));
+    }
+    setShowCustomForm(true);
+  };
+
+  const handleOpenAddCustomService = () => {
+    resetCustomForm();
+    setActiveSection('custom');
+    setShowCustomForm(true);
+  };
+
   const handleSubmitCustomServiceForApproval = async () => {
     const cleanName = customName.trim();
     if (!cleanName || cleanName.length < 2) {
@@ -496,7 +558,7 @@ export default function TieredPricingConfigurator({
     }
     const baseNum = parseFloat(customBasePrice);
     if (isNaN(baseNum) || baseNum < 0) {
-      Alert.alert('Required', 'Please enter a valid base price in GBP.');
+      Alert.alert('Required', 'Please enter a valid price in GBP.');
       return;
     }
     const durNum = parseInt(customDuration, 10) || 60;
@@ -517,29 +579,60 @@ export default function TieredPricingConfigurator({
         }
       : { enabled: false };
 
+    const effectivePrice =
+      ccPricingPayload.enabled && ccPricingPayload['1501_to_2000'] !== undefined
+        ? ccPricingPayload['1501_to_2000']
+        : baseNum;
+
+    const chosenCategory = (customCategory || 'Custom').trim() || 'Custom';
+
     setSubmittingCustom(true);
     try {
-      await addGarageService(targetGarageId, {
-        name: cleanName,
-        category: 'Custom',
-        isCustom: true,
-        price: ccPricingPayload.enabled && ccPricingPayload['1501_to_2000'] !== undefined ? ccPricingPayload['1501_to_2000'] : baseNum,
-        duration: durNum,
-        description: customDesc.trim() || `${cleanName} specialist workshop service`,
-        ccPricing: ccPricingPayload,
-      });
-      await (onGarageServicesRefresh ? onGarageServicesRefresh() : fetchCurrentGarage());
-      setCustomName('');
-      setCustomDesc('');
-      setCustomBasePrice('');
-      setCustomDuration('60');
-      setShowCustomForm(false);
-      Alert.alert(
-        'Submitted for Approval!',
-        `"${cleanName}" has been sent to Super Admin for verification. Once approved, it will go live for customers under the Custom category.`
-      );
+      if (editingCustomService) {
+        const editId = editingCustomService._id || editingCustomService.id;
+        const wasRejected = editingCustomService.status === 'Rejected';
+        const renamedApproved =
+          editingCustomService.status === 'Approved' &&
+          cleanName.toLowerCase() !== (editingCustomService.name || '').trim().toLowerCase();
+
+        await updateGarageService(targetGarageId, editId, {
+          name: cleanName,
+          category: chosenCategory,
+          price: effectivePrice,
+          duration: durNum,
+          description: customDesc.trim() || `${cleanName} specialist workshop service`,
+          ccPricing: ccPricingPayload,
+          resubmit: wasRejected || renamedApproved,
+        });
+        await (onGarageServicesRefresh ? onGarageServicesRefresh() : fetchCurrentGarage());
+        resetCustomForm();
+        setShowCustomForm(false);
+        Alert.alert(
+          wasRejected || renamedApproved ? 'Resubmitted for Approval!' : 'Custom Service Updated!',
+          wasRejected || renamedApproved
+            ? `"${cleanName}" has been updated and sent to Super Admin for verification.`
+            : `"${cleanName}" rates have been saved.`
+        );
+      } else {
+        await addGarageService(targetGarageId, {
+          name: cleanName,
+          category: chosenCategory,
+          isCustom: true,
+          price: effectivePrice,
+          duration: durNum,
+          description: customDesc.trim() || `${cleanName} specialist workshop service`,
+          ccPricing: ccPricingPayload,
+        });
+        await (onGarageServicesRefresh ? onGarageServicesRefresh() : fetchCurrentGarage());
+        resetCustomForm();
+        setShowCustomForm(false);
+        Alert.alert(
+          'Submitted for Approval!',
+          `"${cleanName}" has been sent to Super Admin for verification. Once approved, it will go live for customers under ${chosenCategory}.`
+        );
+      }
     } catch (err: any) {
-      Alert.alert('Error', err?.message || 'Failed to submit custom service.');
+      Alert.alert('Error', err?.message || 'Failed to save custom service.');
     } finally {
       setSubmittingCustom(false);
     }
@@ -680,7 +773,7 @@ export default function TieredPricingConfigurator({
                 { color: activeSection === 'custom' ? '#FFFFFF' : theme.colors.text },
               ]}
             >
-              Custom ({garageCustomServices.length})
+              Custom Services ({garageCustomServices.length})
             </Text>
           </TouchableOpacity>
 
@@ -1531,6 +1624,38 @@ export default function TieredPricingConfigurator({
                 })}
               </View>
             )}
+
+            {!isStaffReadOnly && (
+              <TouchableOpacity
+                onPress={handleOpenAddCustomService}
+                activeOpacity={0.8}
+                style={{
+                  marginTop: 14,
+                  padding: 12,
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderStyle: 'dashed',
+                  borderColor: LOGO_BLUE,
+                  backgroundColor: isDarkMode ? '#1677FF14' : '#EFF6FF',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <View style={{ flex: 1, marginRight: 10 }}>
+                  <Text style={{ fontSize: 12.5, fontFamily: fonts.bold, color: LOGO_BLUE }}>
+                    Don't see your service above?
+                  </Text>
+                  <Text style={{ fontSize: 11, fontFamily: fonts.regular, color: theme.colors.placeholder, marginTop: 2 }}>
+                    Add your own custom service & rates and send to Super Admin for approval.
+                  </Text>
+                </View>
+                <View style={[styles.addAddonBtn, { backgroundColor: LOGO_BLUE }]}>
+                  <MaterialCommunityIcons name="plus" size={15} color="#FFFFFF" style={{ marginRight: 3 }} />
+                  <Text style={styles.addAddonBtnText}>Add Custom</Text>
+                </View>
+              </TouchableOpacity>
+            )}
           </View>
         </View>
       )}
@@ -1543,24 +1668,38 @@ export default function TieredPricingConfigurator({
           <View style={[styles.contentCard, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
             <View style={styles.addonsHeaderRow}>
               <View style={{ flex: 1, marginRight: 8 }}>
-                <Text style={[styles.cardHeaderTitle, { color: theme.colors.text }]}>Custom Services (Approval)</Text>
+                <Text style={[styles.cardHeaderTitle, { color: theme.colors.text }]}>Custom Services (Super Admin Approval)</Text>
                 <Text style={[styles.cardHeaderSub, { color: theme.colors.placeholder }]}>
-                  Propose bespoke workshop services with CC rates. Approved items appear to customers under the Custom category.
+                  Add your own workshop services with flat or 6-tier CC rates and send to Super Admin for approval. Approved services appear live to customers.
                 </Text>
               </View>
-              <TouchableOpacity
-                style={[styles.addAddonBtn, { backgroundColor: LOGO_BLUE }]}
-                onPress={() => setShowCustomForm(!showCustomForm)}
-                activeOpacity={0.8}
-              >
-                <MaterialCommunityIcons name={showCustomForm ? 'close' : 'plus'} size={15} color="#FFFFFF" style={{ marginRight: 3 }} />
-                <Text style={styles.addAddonBtnText}>{showCustomForm ? 'Cancel' : 'Propose'}</Text>
-              </TouchableOpacity>
+              {!isStaffReadOnly && (
+                <TouchableOpacity
+                  style={[styles.addAddonBtn, { backgroundColor: LOGO_BLUE }]}
+                  onPress={() => {
+                    if (showCustomForm) {
+                      resetCustomForm();
+                      setShowCustomForm(false);
+                    } else {
+                      resetCustomForm();
+                      setShowCustomForm(true);
+                    }
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <MaterialCommunityIcons name={showCustomForm ? 'close' : 'plus'} size={15} color="#FFFFFF" style={{ marginRight: 3 }} />
+                  <Text style={styles.addAddonBtnText}>{showCustomForm ? 'Cancel' : 'Add Custom'}</Text>
+                </TouchableOpacity>
+              )}
             </View>
 
-            {showCustomForm && (
+            {showCustomForm && !isStaffReadOnly && (
               <View style={[styles.inlineAddonForm, { backgroundColor: isDarkMode ? '#1E293B' : '#F1F5F9', borderColor: theme.colors.border }]}>
-                <Text style={[styles.formSubHeader, { color: theme.colors.text }]}>Submit Custom Service for Super Admin Approval</Text>
+                <Text style={[styles.formSubHeader, { color: theme.colors.text }]}>
+                  {editingCustomService
+                    ? `Edit "${editingCustomService.name}"`
+                    : 'Add Custom Service & Send for Super Admin Approval'}
+                </Text>
                 <TextInput
                   style={[styles.addonInput, { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}
                   placeholder="Service Name (e.g. Hybrid Battery Conditioning)"
@@ -1568,9 +1707,36 @@ export default function TieredPricingConfigurator({
                   value={customName}
                   onChangeText={setCustomName}
                 />
+
+                <Text style={[styles.miniFieldLabel, { color: theme.colors.placeholder, marginTop: 8 }]}>Category</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingBottom: 8 }}>
+                  {customCategoryOptions.map((catOpt) => {
+                    const isSel = customCategory === catOpt;
+                    return (
+                      <TouchableOpacity
+                        key={catOpt}
+                        onPress={() => setCustomCategory(catOpt)}
+                        style={[
+                          styles.catFilterChip,
+                          {
+                            backgroundColor: isSel ? LOGO_BLUE : theme.colors.card,
+                            borderColor: isSel ? LOGO_BLUE : theme.colors.border,
+                          },
+                        ]}
+                      >
+                        <Text style={{ fontSize: 11, fontFamily: fonts.bold, color: isSel ? '#FFFFFF' : theme.colors.text }}>
+                          {catOpt}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+
                 <View style={styles.inlineFormRow}>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.miniFieldLabel, { color: theme.colors.placeholder }]}>Base 1.6L Price (£)</Text>
+                    <Text style={[styles.miniFieldLabel, { color: theme.colors.placeholder }]}>
+                      {customCcEnabled ? 'Base 1.6L Price (£)' : 'Service Rate (£)'}
+                    </Text>
                     <TextInput
                       style={[styles.addonInput, { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}
                       placeholder="95"
@@ -1657,7 +1823,13 @@ export default function TieredPricingConfigurator({
                   {submittingCustom ? (
                     <ActivityIndicator size="small" color="#FFFFFF" />
                   ) : (
-                    <Text style={styles.submitAddonBtnText}>Submit for Super Admin Approval</Text>
+                    <Text style={styles.submitAddonBtnText}>
+                      {editingCustomService
+                        ? (editingCustomService.status === 'Rejected'
+                            ? 'Update & Resubmit for Approval'
+                            : 'Save Custom Service Rates')
+                        : 'Submit for Super Admin Approval'}
+                    </Text>
                   )}
                 </TouchableOpacity>
               </View>
@@ -1668,7 +1840,7 @@ export default function TieredPricingConfigurator({
               <View style={{ paddingVertical: 18, alignItems: 'center' }}>
                 <MaterialCommunityIcons name="star-outline" size={30} color={theme.colors.placeholder} />
                 <Text style={{ marginTop: 6, fontSize: 12, color: theme.colors.placeholder, fontFamily: fonts.medium, textAlign: 'center' }}>
-                  No custom services proposed yet. Tap "Propose" to request a custom service under the Custom category.
+                  No custom services added yet. Tap "Add Custom" above to create your own service, set its rates, and submit for Super Admin approval.
                 </Text>
               </View>
             ) : (
@@ -1678,6 +1850,7 @@ export default function TieredPricingConfigurator({
                   const statusStr = svc.status || 'Pending';
                   const badgeBg = statusStr === 'Approved' ? '#ECFDF5' : statusStr === 'Rejected' ? '#FEF2F2' : '#FFFBEB';
                   const badgeColor = statusStr === 'Approved' ? '#059669' : statusStr === 'Rejected' ? '#DC2626' : '#D97706';
+                  const catDisplay = svc.category && svc.category !== 'Others' ? svc.category : 'Custom';
                   const ccPrices = svc.ccPricing?.enabled
                     ? CC_BRACKET_META.map((b) => Number(svc.ccPricing[b.key])).filter((v) => !isNaN(v) && v > 0)
                     : [];
@@ -1702,11 +1875,14 @@ export default function TieredPricingConfigurator({
                             {priceLabel}
                           </Text>
                         </View>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
                           <View style={[styles.catBadgePill, { backgroundColor: badgeBg }]}>
                             <Text style={[styles.catBadgeText, { color: badgeColor }]}>
-                              {statusStr === 'Approved' ? 'Approved & Live (Custom)' : statusStr === 'Rejected' ? 'Rejected' : 'Pending Super Admin'}
+                              {statusStr === 'Approved' ? `Approved & Live` : statusStr === 'Rejected' ? 'Rejected' : 'Pending Super Admin'}
                             </Text>
+                          </View>
+                          <View style={[styles.catBadgePill, { backgroundColor: theme.colors.primary + '15' }]}>
+                            <Text style={[styles.catBadgeText, { color: theme.colors.primary }]}>{catDisplay}</Text>
                           </View>
                           <Text style={{ fontSize: 10, color: theme.colors.placeholder }}>{svc.duration || 60} mins</Text>
                         </View>
@@ -1717,18 +1893,29 @@ export default function TieredPricingConfigurator({
                         ) : null}
                       </View>
 
-                      <TouchableOpacity
-                        onPress={() => handleDeleteGarageCustomService(svc)}
-                        disabled={deletingCustomId === sId}
-                        style={styles.deleteAddonBtn}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      >
-                        {deletingCustomId === sId ? (
-                          <ActivityIndicator size="small" color="#EF4444" />
-                        ) : (
-                          <MaterialCommunityIcons name="delete-outline" size={18} color="#EF4444" />
-                        )}
-                      </TouchableOpacity>
+                      {!isStaffReadOnly && (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                          <TouchableOpacity
+                            onPress={() => handleStartEditCustomService(svc)}
+                            style={styles.deleteAddonBtn}
+                            hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                          >
+                            <MaterialCommunityIcons name="pencil-outline" size={18} color={LOGO_BLUE} />
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            onPress={() => handleDeleteGarageCustomService(svc)}
+                            disabled={deletingCustomId === sId}
+                            style={styles.deleteAddonBtn}
+                            hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                          >
+                            {deletingCustomId === sId ? (
+                              <ActivityIndicator size="small" color="#EF4444" />
+                            ) : (
+                              <MaterialCommunityIcons name="delete-outline" size={18} color="#EF4444" />
+                            )}
+                          </TouchableOpacity>
+                        </View>
+                      )}
                     </View>
                   );
                 })}
