@@ -18,6 +18,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppTheme } from '../context/ThemeContext';
 import { useAppValues, ServiceCategory } from '../context/DataContext';
 import { fonts } from '../theme/theme';
+import { formatShortDate } from '../utils/dateUtils';
+import { CC_BRACKET_META } from '../components/TieredPricingConfigurator';
 
 const { width, height } = Dimensions.get('window');
 
@@ -911,21 +913,44 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
                     key={sId}
                     style={[
                       styles.approvalCard,
-                      { backgroundColor: theme.colors.card, borderColor: '#F59E0B50' },
+                      { backgroundColor: theme.colors.card, borderColor: '#F59E0B55' },
                     ]}
                   >
+                    {/* Header Row: Service Name, Category & Status */}
                     <View style={styles.approvalTopRow}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={[styles.approvalTitle, { color: theme.colors.text }]}>{svc.name}</Text>
-                        <Text style={{ fontSize: 13, color: theme.colors.placeholder, fontFamily: fonts.medium, marginTop: 2 }}>
-                          Proposed for category: <Text style={{ color: theme.colors.primary, fontFamily: fonts.bold }}>{svc.category}</Text>
-                        </Text>
+                      <View style={{ flex: 1, marginRight: 10 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                          <Text style={[styles.approvalTitle, { color: theme.colors.text }]}>{svc.name}</Text>
+                          <View style={[styles.pendingBadge, { backgroundColor: '#FEF3C7', borderColor: '#F59E0B55' }]}>
+                            <Text style={[styles.pendingBadgeText, { color: '#B45309' }]}>Pending Approval</Text>
+                          </View>
+                        </View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 }}>
+                          <View style={[styles.categoryTag, { backgroundColor: theme.colors.primary + '14' }]}>
+                            <Text style={[styles.categoryTagText, { color: theme.colors.primary }]}>
+                              Category: {svc.category || 'Custom'}
+                            </Text>
+                          </View>
+                          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                            <MaterialCommunityIcons name="clock-outline" size={13} color={theme.colors.placeholder} style={{ marginRight: 3 }} />
+                            <Text style={{ fontSize: 11.5, color: theme.colors.placeholder, fontFamily: fonts.medium }}>
+                              {svc.duration || 60} mins
+                            </Text>
+                          </View>
+                        </View>
                       </View>
-                      <View style={[styles.pendingBadge, { backgroundColor: '#F59E0B15', borderColor: '#F59E0B50' }]}>
-                        <Text style={[styles.pendingBadgeText, { color: '#D97706' }]}>Pending Approval</Text>
+
+                      <View style={{ alignItems: 'flex-end' }}>
+                        <Text style={{ fontSize: 10, fontFamily: fonts.semiBold, color: theme.colors.placeholder, textTransform: 'uppercase' }}>
+                          {svc.ccPricing?.enabled ? 'Std 1.6L Rate' : 'Service Rate'}
+                        </Text>
+                        <Text style={{ fontSize: 17, color: theme.colors.primary, fontFamily: fonts.extraBold }}>
+                          £{Number(svc.price || 45).toFixed(2)}
+                        </Text>
                       </View>
                     </View>
 
+                    {/* Garage & Submission Meta Card */}
                     <View
                       style={[
                         styles.garageNoticeBox,
@@ -950,23 +975,23 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
                           marginRight: 10,
                         }}
                       >
-                        <MaterialCommunityIcons name="storefront" size={18} color={theme.colors.primary} />
+                        <MaterialCommunityIcons name="storefront-outline" size={18} color={theme.colors.primary} />
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text
                           style={{
-                            fontSize: 11,
+                            fontSize: 10,
                             color: theme.colors.placeholder,
-                            fontFamily: fonts.medium,
+                            fontFamily: fonts.semiBold,
                             textTransform: 'uppercase',
-                            letterSpacing: 0.5,
+                            letterSpacing: 0.6,
                           }}
                         >
-                          Submitted by Garage
+                          Submitted By Garage
                         </Text>
                         <Text
                           style={{
-                            fontSize: 14.5,
+                            fontSize: 14,
                             color: theme.colors.text,
                             fontFamily: fonts.bold,
                             marginTop: 1,
@@ -976,32 +1001,100 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
                           {svc.garageName || 'Unknown Garage'}
                         </Text>
                       </View>
-                      <View style={{ alignItems: 'flex-end', marginLeft: 8 }}>
-                        <Text style={{ fontSize: 15, color: theme.colors.primary, fontFamily: fonts.extraBold }}>
-                          £{Number(svc.price || 45).toFixed(2)}
-                        </Text>
-                        <Text style={{ fontSize: 11.5, color: theme.colors.placeholder, fontFamily: fonts.medium }}>
-                          {svc.duration || 45} mins
-                        </Text>
-                      </View>
+                      {svc.createdAt ? (
+                        <View style={{ alignItems: 'flex-end', marginLeft: 8 }}>
+                          <Text style={{ fontSize: 10, color: theme.colors.placeholder, fontFamily: fonts.medium }}>
+                            Submitted
+                          </Text>
+                          <Text style={{ fontSize: 11.5, color: theme.colors.text, fontFamily: fonts.semiBold }}>
+                            {formatShortDate(svc.createdAt)}
+                          </Text>
+                        </View>
+                      ) : null}
                     </View>
 
-                    {svc.ccPricing?.enabled ? (
-                      <View style={{ marginTop: 8, padding: 8, borderRadius: 8, backgroundColor: isDarkMode ? '#0F172A' : '#EFF6FF', borderWidth: 1, borderColor: '#3B82F630' }}>
-                        <Text style={{ fontSize: 11, fontFamily: fonts.bold, color: '#1D4ED8', marginBottom: 4 }}>
-                          Engine CC Tier Rates:
+                    {/* Description Box */}
+                    {svc.description && svc.description.trim() ? (
+                      <View
+                        style={{
+                          marginTop: 10,
+                          paddingVertical: 8,
+                          paddingHorizontal: 10,
+                          borderRadius: 8,
+                          backgroundColor: isDarkMode ? '#0F172A' : '#F8FAFC',
+                          borderWidth: 1,
+                          borderColor: theme.colors.border,
+                        }}
+                      >
+                        <Text style={{ fontSize: 10, fontFamily: fonts.semiBold, color: theme.colors.placeholder, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 2 }}>
+                          Customer Description
                         </Text>
-                        <Text style={{ fontSize: 11, fontFamily: fonts.medium, color: theme.colors.text }}>
-                          0-1.2L: £{svc.ccPricing.up_to_1200 ?? svc.price} • 1.2-1.5L: £{svc.ccPricing['1201_to_1500'] ?? svc.price} • 1.5-2.0L: £{svc.ccPricing['1501_to_2000'] ?? svc.price}{'\n'}
-                          2.0-2.4L: £{svc.ccPricing['2001_to_2400'] ?? svc.price} • 2.4-3.5L: £{svc.ccPricing['2401_to_3500'] ?? svc.price} • 3.5L+: £{svc.ccPricing['3501_plus'] ?? svc.price}
+                        <Text style={{ fontSize: 12.5, fontFamily: fonts.regular, color: theme.colors.text, lineHeight: 18 }}>
+                          {svc.description.trim()}
                         </Text>
                       </View>
                     ) : null}
 
-                    {svc.description && svc.description.trim() ? (
-                      <Text style={[styles.approvalDesc, { color: theme.colors.placeholder }]}>
-                        "{svc.description}"
-                      </Text>
+                    {/* Structured 6-Tier Engine CC Rates Grid */}
+                    {svc.ccPricing?.enabled ? (
+                      <View
+                        style={{
+                          marginTop: 10,
+                          padding: 10,
+                          borderRadius: 10,
+                          backgroundColor: isDarkMode ? '#0F172A' : '#F8FAFC',
+                          borderWidth: 1,
+                          borderColor: theme.colors.border,
+                        }}
+                      >
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                            <MaterialCommunityIcons name="engine-outline" size={14} color={theme.colors.primary} style={{ marginRight: 5 }} />
+                            <Text style={{ fontSize: 11.5, fontFamily: fonts.bold, color: theme.colors.text }}>
+                              Engine CC Tier Pricing
+                            </Text>
+                          </View>
+                          <Text style={{ fontSize: 10.5, fontFamily: fonts.medium, color: theme.colors.placeholder }}>
+                            6 UK Engine Bands
+                          </Text>
+                        </View>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                          {CC_BRACKET_META.map((band) => {
+                            const rawTier = svc.ccPricing?.[band.key];
+                            const tierPrice = rawTier !== undefined && rawTier !== null ? Number(rawTier) : Number(svc.price || 45);
+                            const isMidBand = band.key === '1501_to_2000';
+                            return (
+                              <View
+                                key={band.key}
+                                style={{
+                                  width: '48.8%',
+                                  paddingVertical: 7,
+                                  paddingHorizontal: 9,
+                                  borderRadius: 8,
+                                  backgroundColor: theme.colors.card,
+                                  borderWidth: 1,
+                                  borderColor: isMidBand ? theme.colors.primary + '55' : theme.colors.border,
+                                  flexDirection: 'row',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                }}
+                              >
+                                <View style={{ flex: 1, marginRight: 4 }}>
+                                  <Text style={{ fontSize: 11, fontFamily: fonts.bold, color: theme.colors.text }} numberOfLines={1}>
+                                    {band.label}
+                                  </Text>
+                                  <Text style={{ fontSize: 9.5, fontFamily: fonts.regular, color: theme.colors.placeholder }} numberOfLines={1}>
+                                    {band.sub}
+                                  </Text>
+                                </View>
+                                <Text style={{ fontSize: 12.5, fontFamily: fonts.extraBold, color: theme.colors.primary }}>
+                                  £{tierPrice.toFixed(2)}
+                                </Text>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      </View>
                     ) : null}
 
                     {/* Action Buttons */}

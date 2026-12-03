@@ -1886,6 +1886,36 @@ export default function TieredPricingConfigurator({
                           </View>
                           <Text style={{ fontSize: 10, color: theme.colors.placeholder }}>{svc.duration || 60} mins</Text>
                         </View>
+                        {svc.description && svc.description.trim() ? (
+                          <Text style={{ fontSize: 11, color: theme.colors.placeholder, marginTop: 4, fontFamily: fonts.regular }} numberOfLines={2}>
+                            {svc.description.trim()}
+                          </Text>
+                        ) : null}
+                        {svc.ccPricing?.enabled ? (
+                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 6 }}>
+                            {CC_BRACKET_META.map((band) => {
+                              const rawVal = svc.ccPricing?.[band.key];
+                              const pVal = rawVal !== undefined && rawVal !== null ? Number(rawVal) : Number(svc.price || 0);
+                              return (
+                                <View
+                                  key={band.key}
+                                  style={{
+                                    paddingHorizontal: 6,
+                                    paddingVertical: 3,
+                                    borderRadius: 5,
+                                    borderWidth: 1,
+                                    borderColor: theme.colors.border,
+                                    backgroundColor: theme.colors.card,
+                                  }}
+                                >
+                                  <Text style={{ fontSize: 9.5, fontFamily: fonts.semiBold, color: theme.colors.text }}>
+                                    {band.label}: <Text style={{ color: theme.colors.primary, fontFamily: fonts.bold }}>£{pVal.toFixed(0)}</Text>
+                                  </Text>
+                                </View>
+                              );
+                            })}
+                          </View>
+                        ) : null}
                         {svc.status === 'Rejected' && svc.rejectionReason ? (
                           <Text style={{ fontSize: 10.5, color: '#DC2626', marginTop: 4, fontFamily: fonts.medium }}>
                             Reason: {svc.rejectionReason}
