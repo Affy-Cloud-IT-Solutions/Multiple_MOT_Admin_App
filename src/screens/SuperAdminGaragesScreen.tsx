@@ -1227,37 +1227,47 @@ export default function SuperAdminGaragesScreen({ navigation }: any) {
                     </View>
 
                     {/* Quick rate highlights */}
-                    <View style={{ backgroundColor: theme.colors.card, borderRadius: 8, padding: 10, borderWidth: 1, borderColor: theme.colors.border, marginBottom: 10 }}>
-                      <Text style={{ fontFamily: fonts.bold, fontSize: 11.5, color: theme.colors.text, marginBottom: 6 }}>
-                        Benchmark Servicing Rates (Mid-Bracket 1501-2000cc):
-                      </Text>
-                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                        <View style={{ flex: 1, minWidth: '45%', backgroundColor: theme.colors.background, padding: 6, borderRadius: 6 }}>
-                          <Text style={{ fontFamily: fonts.regular, fontSize: 10.5, color: theme.colors.placeholder }}>Interim Service</Text>
-                          <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: theme.colors.text }}>
-                            £{garagePricing?.servicing?.find((s: any) => s.bracket === '1501-2000cc')?.interim || 125}
+                    {(() => {
+                      const midTier =
+                        garagePricing?.servicingTiers?.['1501_to_2000'] ||
+                        garagePricing?.servicing?.bracket_1501_2000 ||
+                        (Array.isArray(garagePricing?.servicing)
+                          ? garagePricing.servicing.find((s: any) => s.bracket === '1501-2000cc')
+                          : null);
+                      return (
+                        <View style={{ backgroundColor: theme.colors.card, borderRadius: 8, padding: 10, borderWidth: 1, borderColor: theme.colors.border, marginBottom: 10 }}>
+                          <Text style={{ fontFamily: fonts.bold, fontSize: 11.5, color: theme.colors.text, marginBottom: 6 }}>
+                            Benchmark Servicing Rates (Mid-Bracket 1501-2000cc):
                           </Text>
+                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                            <View style={{ flex: 1, minWidth: '45%', backgroundColor: theme.colors.background, padding: 6, borderRadius: 6 }}>
+                              <Text style={{ fontFamily: fonts.regular, fontSize: 10.5, color: theme.colors.placeholder }}>Interim Service</Text>
+                              <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: theme.colors.text }}>
+                                £{midTier?.interim ?? 125}
+                              </Text>
+                            </View>
+                            <View style={{ flex: 1, minWidth: '45%', backgroundColor: theme.colors.background, padding: 6, borderRadius: 6 }}>
+                              <Text style={{ fontFamily: fonts.regular, fontSize: 10.5, color: theme.colors.placeholder }}>Full Service</Text>
+                              <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: theme.colors.text }}>
+                                £{midTier?.full ?? 185}
+                              </Text>
+                            </View>
+                            <View style={{ flex: 1, minWidth: '45%', backgroundColor: theme.colors.background, padding: 6, borderRadius: 6 }}>
+                              <Text style={{ fontFamily: fonts.regular, fontSize: 10.5, color: theme.colors.placeholder }}>Major Service</Text>
+                              <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: theme.colors.text }}>
+                                £{midTier?.major ?? 245}
+                              </Text>
+                            </View>
+                            <View style={{ flex: 1, minWidth: '45%', backgroundColor: theme.colors.background, padding: 6, borderRadius: 6 }}>
+                              <Text style={{ fontFamily: fonts.regular, fontSize: 10.5, color: theme.colors.placeholder }}>Class 4 MOT</Text>
+                              <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: '#10B981' }}>
+                                £{garagePricing?.mot?.standalonePrice ?? garagePricing?.mot?.class4Standalone ?? 54.85}
+                              </Text>
+                            </View>
+                          </View>
                         </View>
-                        <View style={{ flex: 1, minWidth: '45%', backgroundColor: theme.colors.background, padding: 6, borderRadius: 6 }}>
-                          <Text style={{ fontFamily: fonts.regular, fontSize: 10.5, color: theme.colors.placeholder }}>Full Service</Text>
-                          <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: theme.colors.text }}>
-                            £{garagePricing?.servicing?.find((s: any) => s.bracket === '1501-2000cc')?.full || 185}
-                          </Text>
-                        </View>
-                        <View style={{ flex: 1, minWidth: '45%', backgroundColor: theme.colors.background, padding: 6, borderRadius: 6 }}>
-                          <Text style={{ fontFamily: fonts.regular, fontSize: 10.5, color: theme.colors.placeholder }}>Major Service</Text>
-                          <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: theme.colors.text }}>
-                            £{garagePricing?.servicing?.find((s: any) => s.bracket === '1501-2000cc')?.major || 245}
-                          </Text>
-                        </View>
-                        <View style={{ flex: 1, minWidth: '45%', backgroundColor: theme.colors.background, padding: 6, borderRadius: 6 }}>
-                          <Text style={{ fontFamily: fonts.regular, fontSize: 10.5, color: theme.colors.placeholder }}>Class 4 MOT</Text>
-                          <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: '#10B981' }}>
-                            £{garagePricing?.mot?.standalonePrice || 54.85}
-                          </Text>
-                        </View>
-                      </View>
-                    </View>
+                      );
+                    })()}
 
                     <TouchableOpacity
                       style={{

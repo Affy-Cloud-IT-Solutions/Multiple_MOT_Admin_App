@@ -247,6 +247,12 @@ export default function TieredPricingConfigurator({
   const tiers = pricing.servicingTiers || DEFAULT_UK_BENCHMARK_PRICING.servicingTiers;
   const currentTier = tiers[selectedBracket] || { interim: 118, full: 136, major: 149, oilChange: 89 };
 
+  const emitPricingChange = (next: GaragePricing) => {
+    // Strip stale legacy backend keys so backend updateGaragePricing always uses current UI edits
+    const { servicing: _s, mechanicalLabourRate: _m, evLabourRate: _e, ...cleanNext } = next as any;
+    onChange(cleanNext);
+  };
+
   const handleUpdatePrice = (serviceKey: keyof ServicingTierPrice, rawVal: string) => {
     const sanitized = rawVal.replace(/[^0-9.]/g, '');
     const num = parseFloat(sanitized) || 0;
@@ -257,7 +263,7 @@ export default function TieredPricingConfigurator({
         [serviceKey]: num >= 0 ? num : 0,
       },
     };
-    onChange({
+    emitPricingChange({
       ...pricing,
       servicingTiers: updatedTiers,
     });
@@ -284,7 +290,7 @@ export default function TieredPricingConfigurator({
                 oilChange: b.oilChange ? Math.round(b.oilChange * factor) : undefined,
               };
             });
-            onChange({
+            emitPricingChange({
               ...pricing,
               servicingTiers: updatedTiers,
             });
@@ -309,7 +315,7 @@ export default function TieredPricingConfigurator({
             (Object.keys(tiers) as Array<keyof GaragePricing['servicingTiers']>).forEach((bracket) => {
               updatedTiers[bracket] = { ...currentTier };
             });
-            onChange({
+            emitPricingChange({
               ...pricing,
               servicingTiers: updatedTiers,
             });
@@ -323,13 +329,14 @@ export default function TieredPricingConfigurator({
     const sanitized = rawVal.replace(/[^0-9.]/g, '');
     const num = parseFloat(sanitized) || 0;
     const validNum = Math.max(0, num);
-    onChange({
+    emitPricingChange({
       ...pricing,
       mot: {
         enabled: true,
         ...pricing.mot,
         [field]: validNum,
-      },
+        standalonePrice: validNum,
+      } as any,
     });
   };
 
@@ -340,22 +347,24 @@ export default function TieredPricingConfigurator({
   ) => {
     const curDelivery = pricing.delivery || DEFAULT_UK_BENCHMARK_PRICING.delivery || {};
     const curTarget = (curDelivery as any)[type] || {};
+    const syncedTarget: any = {
+      ...curTarget,
+      [field]: val,
+    };
+    if (field === 'price') syncedTarget.fee = val;
 
-    onChange({
+    emitPricingChange({
       ...pricing,
       delivery: {
         ...curDelivery,
-        [type]: {
-          ...curTarget,
-          [field]: val,
-        },
+        [type]: syncedTarget,
       },
     });
   };
 
   const handleLabourChange = (field: 'mechanical' | 'ev', rawVal: string) => {
     const num = parseFloat(rawVal) || 0;
-    onChange({
+    emitPricingChange({
       ...pricing,
       labourRates: {
         mechanical: 60,
