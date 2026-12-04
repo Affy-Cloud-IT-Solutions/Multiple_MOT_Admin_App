@@ -151,7 +151,7 @@ export interface UserProfile {
   id: string;
   name: string;
   email: string;
-  role: 'admin' | 'staff' | 'customer' | 'garage_admin';
+  role: 'admin' | 'super_admin' | 'staff' | 'customer' | 'garage_admin';
   customerId?: string;
   garageId?: string;
 }

@@ -161,7 +161,9 @@ export default function TieredPricingConfigurator({
   // Logo brand blue (#012652) with high-contrast electric blue (#1677FF) on dark mode
   const LOGO_BLUE = isDarkMode ? '#1677FF' : '#012652';
   const [selectedBracket, setSelectedBracket] = useState<keyof GaragePricing['servicingTiers']>('1501_to_2000');
-  const [activeSection, setActiveSection] = useState<'tiers' | 'catalog' | 'custom' | 'mot' | 'delivery' | 'labour_addons'>('tiers');
+  const [activeSection, setActiveSection] = useState<'all' | 'tiers' | 'catalog' | 'custom' | 'mot' | 'delivery' | 'labour_addons'>('all');
+  const [allSearch, setAllSearch] = useState<string>('');
+  const [allCategoryFilter, setAllCategoryFilter] = useState<string>('All');
 
   // Dynamic Catalog state (API-driven from Super Admin)
   const [internalCatalog, setInternalCatalog] = useState<ServiceCatalogGroup[]>([]);
@@ -238,11 +240,26 @@ export default function TieredPricingConfigurator({
         buildCatalogSelections(
           effectiveCatalog,
           effectiveGarageServices,
-          Boolean(currentGarage?.servicesConfigured ?? true)
+          Boolean(currentGarage?.servicesConfigured ?? (effectiveGarageServices.length > 0))
         )
       );
     }
   }, [propCatalogSelections, effectiveCatalog, effectiveGarageServices, currentGarage?.servicesConfigured]);
+
+  const matchingGarage = useMemo(
+    () =>
+      currentGarage && String(currentGarage._id || currentGarage.id) === String(targetGarageId)
+        ? currentGarage
+        : garages.find((g: any) => String(g._id || g.id) === String(targetGarageId)),
+    [currentGarage, garages, targetGarageId]
+  );
+
+  const hasSavedServices = useMemo(
+    () =>
+      (Array.isArray(effectiveGarageServices) && effectiveGarageServices.some((s: any) => s && s.isActive !== false)) ||
+      Boolean(matchingGarage?.servicesConfigured),
+    [effectiveGarageServices, matchingGarage?.servicesConfigured]
+  );
 
   const tiers = pricing.servicingTiers || DEFAULT_UK_BENCHMARK_PRICING.servicingTiers;
   const currentTier = tiers[selectedBracket] || { interim: 118, full: 136, major: 149, oilChange: 89 };
@@ -483,10 +500,50 @@ export default function TieredPricingConfigurator({
     );
   };
 
+  // Live & Saved Services across the entire garage (Catalog + Routine CC + MOT + Approved Custom)
+  const liveSavedServices = useMemo(() => {
+    if (!Array.isArray(effectiveGarageServices)) return [];
+    return effectiveGarageServices.filter(
+      (s: any) => s && s.isActive !== false && (!s.isCustom || s.status === 'Approved')
+    );
+  }, [effectiveGarageServices]);
+
+  const allLiveCategoryNames = useMemo(() => {
+    const names = Array.from(
+      new Set(
+        liveSavedServices
+          .map((s: any) => (s.isCustom && (!s.category || s.category === 'Others') ? 'Custom' : (s.category || 'Servicing')).trim())
+          .filter(Boolean)
+      )
+    );
+    return ['All', ...names];
+  }, [liveSavedServices]);
+
+  const filteredLiveSavedServices = useMemo(() => {
+    const q = allSearch.trim().toLowerCase();
+    return liveSavedServices.filter((s: any) => {
+      const cat = (s.isCustom && (!s.category || s.category === 'Others') ? 'Custom' : (s.category || 'Servicing')).trim();
+      if (allCategoryFilter !== 'All' && cat.toLowerCase() !== allCategoryFilter.toLowerCase()) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        (s.name || '').toLowerCase().includes(q) ||
+        cat.toLowerCase().includes(q) ||
+        (s.description || '').toLowerCase().includes(q)
+      );
+    });
+  }, [liveSavedServices, allCategoryFilter, allSearch]);
+
   // Garage Custom Services (Super Admin Approval)
   const garageCustomServices = useMemo(
     () => (Array.isArray(effectiveGarageServices) ? effectiveGarageServices.filter((s: any) => s && s.isCustom) : []),
     [effectiveGarageServices]
+  );
+
+  const pendingCustomCount = useMemo(
+    () => garageCustomServices.filter((s: any) => s.status === 'Pending').length,
+    [garageCustomServices]
   );
 
   const customCategoryOptions = useMemo(() => {
@@ -701,6 +758,67 @@ export default function TieredPricingConfigurator({
         </View>
       </View>
 
+      {/* Empty / Unconfigured Services Notice */}
+      {!hasSavedServices && (
+        <View
+          style={[
+            styles.presetBanner,
+            {
+              backgroundColor: isDarkMode ? '#78350F26' : '#FFFBEB',
+              borderColor: isDarkMode ? '#F59E0B55' : '#FDE68A',
+            },
+          ]}
+        >
+          <View style={styles.presetBannerContent}>
+            <View style={styles.presetTitleRow}>
+              <View style={[styles.presetIconWrap, { backgroundColor: '#F59E0B20' }]}>
+                <MaterialCommunityIcons name="alert-circle-outline" size={18} color="#D97706" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.presetBannerTitle, { color: isDarkMode ? '#FBBF24' : '#92400E' }]}>
+                  Services Are Not Added Yet
+                </Text>
+                <Text style={[styles.presetBannerSub, { color: isDarkMode ? '#FDE68A' : '#B45309' }]}>
+                  Customers currently see an empty service list for this workshop. Add services from the catalog or create custom services, then save your rates below.
+                </Text>
+              </View>
+            </View>
+            {!isStaffReadOnly && (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                <TouchableOpacity
+                  style={[styles.applyDefaultBtn, { backgroundColor: LOGO_BLUE, borderColor: LOGO_BLUE }]}
+                  onPress={() => setActiveSection('catalog')}
+                  activeOpacity={0.8}
+                >
+                  <MaterialCommunityIcons name="plus-box-multiple-outline" size={14} color="#FFFFFF" style={{ marginRight: 5 }} />
+                  <Text style={[styles.applyDefaultBtnText, { color: '#FFFFFF' }]}>Add Services</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.applyDefaultBtn, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}
+                  onPress={() => {
+                    setActiveSection('custom');
+                    resetCustomForm();
+                    setShowCustomForm(true);
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <MaterialCommunityIcons name="star-plus-outline" size={14} color={LOGO_BLUE} style={{ marginRight: 5 }} />
+                  <Text style={[styles.applyDefaultBtnText, { color: theme.colors.text }]}>Add Custom</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.applyDefaultBtn, { backgroundColor: '#10B98115', borderColor: '#10B98140' }]}
+                  onPress={() => setActiveSection('tiers')}
+                  activeOpacity={0.8}
+                >
+                  <MaterialCommunityIcons name="cash-check" size={14} color="#059669" style={{ marginRight: 5 }} />
+                  <Text style={[styles.applyDefaultBtnText, { color: '#059669' }]}>Set & Save Rates</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        </View>
+      )}
+
       {/* Horizontal Scrollable Subtabs Bar: Never overlaps or clips on small screens */}
       <View style={styles.subTabsContainer}>
         <ScrollView
@@ -708,6 +826,32 @@ export default function TieredPricingConfigurator({
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.subTabsContent}
         >
+          <TouchableOpacity
+            style={[
+              styles.subTabPill,
+              activeSection === 'all'
+                ? { backgroundColor: LOGO_BLUE, borderColor: LOGO_BLUE }
+                : { backgroundColor: theme.colors.card, borderColor: theme.colors.border },
+            ]}
+            onPress={() => setActiveSection('all')}
+            activeOpacity={0.7}
+          >
+            <MaterialCommunityIcons
+              name="view-grid-outline"
+              size={15}
+              color={activeSection === 'all' ? '#FFFFFF' : theme.colors.placeholder}
+              style={{ marginRight: 6 }}
+            />
+            <Text
+              style={[
+                styles.subTabText,
+                { color: activeSection === 'all' ? '#FFFFFF' : theme.colors.text },
+              ]}
+            >
+              All ({liveSavedServices.length})
+            </Text>
+          </TouchableOpacity>
+
           <TouchableOpacity
             style={[
               styles.subTabPill,
@@ -865,6 +1009,245 @@ export default function TieredPricingConfigurator({
           </TouchableOpacity>
         </ScrollView>
       </View>
+
+      {/* ══════════════════════════════════════════════════════════════════
+          SECTION 0: ALL SAVED & LIVE SERVICES
+          ══════════════════════════════════════════════════════════════════ */}
+      {activeSection === 'all' && (
+        <View style={styles.sectionWrap}>
+          <View style={[styles.contentCard, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
+            <View style={styles.cardHeaderBox}>
+              <View style={[styles.sectionIconWrap, { backgroundColor: '#10B98118' }]}>
+                <MaterialCommunityIcons name="check-decagram-outline" size={22} color="#10B981" />
+              </View>
+              <View style={{ flex: 1, marginLeft: 10 }}>
+                <Text style={[styles.cardHeaderTitle, { color: theme.colors.text }]}>
+                  All Live Saved Services ({liveSavedServices.length})
+                </Text>
+                <Text style={[styles.cardHeaderSub, { color: theme.colors.placeholder }]}>
+                  All active services currently saved and visible to customers across Servicing (6 CC), Catalog, MOT, and approved Custom services.
+                </Text>
+              </View>
+            </View>
+
+            {liveSavedServices.length > 0 && (
+              <>
+                <View style={[styles.catalogSearchBar, { backgroundColor: isDarkMode ? '#1E293B' : '#F8FAFC', borderColor: theme.colors.border }]}>
+                  <MaterialCommunityIcons name="magnify" size={18} color={theme.colors.placeholder} style={{ marginRight: 6 }} />
+                  <TextInput
+                    style={[styles.catalogSearchInput, { color: theme.colors.text }]}
+                    placeholder="Search live saved services..."
+                    placeholderTextColor={theme.colors.placeholder}
+                    value={allSearch}
+                    onChangeText={setAllSearch}
+                  />
+                  {allSearch.length > 0 && (
+                    <TouchableOpacity onPress={() => setAllSearch('')}>
+                      <MaterialCommunityIcons name="close-circle" size={16} color={theme.colors.placeholder} />
+                    </TouchableOpacity>
+                  )}
+                </View>
+
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 10, gap: 6 }}>
+                  {allLiveCategoryNames.map((catName) => {
+                    const isSel = allCategoryFilter === catName;
+                    return (
+                      <TouchableOpacity
+                        key={catName}
+                        onPress={() => setAllCategoryFilter(catName)}
+                        style={[
+                          styles.catFilterChip,
+                          {
+                            backgroundColor: isSel ? LOGO_BLUE : (isDarkMode ? '#1E293B' : '#F1F5F9'),
+                            borderColor: isSel ? LOGO_BLUE : theme.colors.border,
+                          },
+                        ]}
+                      >
+                        <Text style={{ fontSize: 11, fontFamily: fonts.bold, color: isSel ? '#FFFFFF' : theme.colors.text }}>
+                          {catName}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </>
+            )}
+
+            {filteredLiveSavedServices.length === 0 ? (
+              <View style={{ paddingVertical: 20, alignItems: 'center' }}>
+                <MaterialCommunityIcons name="wrench-outline" size={34} color={theme.colors.placeholder} />
+                <Text style={{ marginTop: 8, fontSize: 13, fontFamily: fonts.bold, color: theme.colors.text, textAlign: 'center' }}>
+                  {liveSavedServices.length === 0 ? 'No Live Services Saved Yet' : `No live services matched "${allSearch || allCategoryFilter}".`}
+                </Text>
+                <Text style={{ marginTop: 4, fontSize: 11.5, fontFamily: fonts.regular, color: theme.colors.placeholder, textAlign: 'center', lineHeight: 16 }}>
+                  {liveSavedServices.length === 0
+                    ? 'Add services from Catalog Services, Custom Services, Servicing (6 CC), or MOT Test and save your rates to publish them here.'
+                    : 'Try clearing your search or selecting another category.'}
+                </Text>
+                {liveSavedServices.length === 0 && !isStaffReadOnly && (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 12 }}>
+                    <TouchableOpacity
+                      style={[styles.applyDefaultBtn, { backgroundColor: LOGO_BLUE, borderColor: LOGO_BLUE }]}
+                      onPress={() => setActiveSection('catalog')}
+                      activeOpacity={0.8}
+                    >
+                      <MaterialCommunityIcons name="tag-multiple" size={14} color="#FFFFFF" style={{ marginRight: 5 }} />
+                      <Text style={[styles.applyDefaultBtnText, { color: '#FFFFFF' }]}>Browse Catalog</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.applyDefaultBtn, { backgroundColor: theme.colors.background, borderColor: theme.colors.border }]}
+                      onPress={() => {
+                        setActiveSection('custom');
+                        resetCustomForm();
+                        setShowCustomForm(true);
+                      }}
+                      activeOpacity={0.8}
+                    >
+                      <MaterialCommunityIcons name="star-plus-outline" size={14} color={LOGO_BLUE} style={{ marginRight: 5 }} />
+                      <Text style={[styles.applyDefaultBtnText, { color: theme.colors.text }]}>Add Custom</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+            ) : (
+              <View style={{ gap: 10 }}>
+                {filteredLiveSavedServices.map((svc: any, idx: number) => {
+                  const catLabel = (svc.isCustom && (!svc.category || svc.category === 'Others') ? 'Custom' : (svc.category || 'Servicing')).trim();
+                  const ccOn = Boolean(svc.ccPricing?.enabled);
+                  const ccValues = ccOn
+                    ? CC_BRACKET_META.map((b) => Number(svc.ccPricing?.[b.key])).filter((n) => !isNaN(n) && n >= 0)
+                    : [];
+                  const minCc = ccValues.length > 0 ? Math.min(...ccValues) : Number(svc.price || 0);
+                  const maxCc = ccValues.length > 0 ? Math.max(...ccValues) : Number(svc.price || 0);
+                  const priceLabel = ccOn && ccValues.length > 0 && minCc !== maxCc
+                    ? `£${minCc.toFixed(0)} - £${maxCc.toFixed(0)}`
+                    : `£${Number(svc.price || 0).toFixed(2)}`;
+
+                  const sourceTag = svc.isCustom
+                    ? 'Custom'
+                    : (catLabel.toLowerCase().includes('mot') ? 'MOT' : (ccOn ? '6 CC Tier' : 'Catalog'));
+
+                  const openEditorForService = () => {
+                    if (svc.isCustom) {
+                      setActiveSection('custom');
+                      handleStartEditCustomService(svc);
+                      return;
+                    }
+                    const lowerName = (svc.name || '').toLowerCase();
+                    if (lowerName.includes('mot')) {
+                      setActiveSection('mot');
+                      return;
+                    }
+                    const inCatalog = effectiveSelections.some(
+                      (sel) =>
+                        (svc.serviceId && sel.serviceId && String(sel.serviceId) === String(svc.serviceId)) ||
+                        sel.name.toLowerCase().trim() === lowerName.trim()
+                    );
+                    setActiveSection(inCatalog ? 'catalog' : 'tiers');
+                  };
+
+                  return (
+                    <View
+                      key={String(svc._id || svc.id || `${svc.name}_${idx}`)}
+                      style={[
+                        styles.catalogSvcCard,
+                        {
+                          backgroundColor: isDarkMode ? '#1E293B' : '#F8FAFC',
+                          borderColor: theme.colors.border,
+                        },
+                      ]}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.catalogSvcName, { color: theme.colors.text }]}>{svc.name}</Text>
+                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                            <View style={[styles.catBadgePill, { backgroundColor: '#10B98118' }]}>
+                              <Text style={[styles.catBadgeText, { color: '#059669' }]}>LIVE</Text>
+                            </View>
+                            <View style={[styles.catBadgePill, { backgroundColor: theme.colors.primary + '15' }]}>
+                              <Text style={[styles.catBadgeText, { color: theme.colors.primary }]}>{catLabel}</Text>
+                            </View>
+                            <View style={[styles.catBadgePill, { backgroundColor: isDarkMode ? '#334155' : '#E2E8F0' }]}>
+                              <Text style={[styles.catBadgeText, { color: theme.colors.text }]}>{sourceTag}</Text>
+                            </View>
+                            <Text style={{ fontSize: 11, fontFamily: fonts.regular, color: theme.colors.placeholder }}>
+                              • {Number(svc.duration) || 45} mins
+                            </Text>
+                          </View>
+                        </View>
+
+                        <View style={{ alignItems: 'flex-end' }}>
+                          <Text style={{ fontSize: 15, fontFamily: fonts.bold, color: LOGO_BLUE }}>{priceLabel}</Text>
+                          {!isStaffReadOnly && (
+                            <TouchableOpacity
+                              onPress={openEditorForService}
+                              style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}
+                              activeOpacity={0.7}
+                            >
+                              <MaterialCommunityIcons name="pencil-outline" size={12} color={theme.colors.primary} style={{ marginRight: 3 }} />
+                              <Text style={{ fontSize: 11, fontFamily: fonts.bold, color: theme.colors.primary }}>Edit</Text>
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                      </View>
+
+                      {Boolean(svc.description) && (
+                        <Text style={{ fontSize: 11.5, fontFamily: fonts.regular, color: theme.colors.placeholder, marginTop: 6 }} numberOfLines={2}>
+                          {svc.description}
+                        </Text>
+                      )}
+
+                      {ccOn && (
+                        <View style={styles.liveCcGrid}>
+                          {CC_BRACKET_META.map((b) => (
+                            <View
+                              key={b.key}
+                              style={[
+                                styles.liveCcChip,
+                                { backgroundColor: theme.colors.card, borderColor: theme.colors.border },
+                              ]}
+                            >
+                              <Text style={{ fontSize: 9.5, fontFamily: fonts.semiBold, color: theme.colors.placeholder }}>
+                                {b.shortLabel}
+                              </Text>
+                              <Text style={{ fontSize: 11.5, fontFamily: fonts.bold, color: theme.colors.text }}>
+                                £{Number(svc.ccPricing?.[b.key] ?? svc.price ?? 0).toFixed(0)}
+                              </Text>
+                            </View>
+                          ))}
+                        </View>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+
+            {pendingCustomCount > 0 && (
+              <TouchableOpacity
+                onPress={() => setActiveSection('custom')}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginTop: 12,
+                  padding: 10,
+                  borderRadius: 8,
+                  backgroundColor: '#F59E0B15',
+                  borderWidth: 1,
+                  borderColor: '#F59E0B40',
+                }}
+                activeOpacity={0.75}
+              >
+                <Text style={{ fontSize: 11.5, fontFamily: fonts.semiBold, color: '#B45309', flex: 1 }}>
+                  {pendingCustomCount} custom {pendingCustomCount === 1 ? 'service is' : 'services are'} awaiting Super Admin approval before going live.
+                </Text>
+                <Text style={{ fontSize: 11.5, fontFamily: fonts.bold, color: '#B45309', marginLeft: 8 }}>View →</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      )}
 
       {/* ══════════════════════════════════════════════════════════════════
           SECTION 1: 6-TIER ENGINE SERVICING
@@ -2129,7 +2512,9 @@ export default function TieredPricingConfigurator({
           activeOpacity={0.8}
         >
           <MaterialCommunityIcons name="content-save-check" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
-          <Text style={styles.saveBtnText}>{isSaving ? 'Saving Rates...' : 'Save Pricing Rates'}</Text>
+          <Text style={styles.saveBtnText}>
+            {isSaving ? 'Saving Rates...' : (!hasSavedServices ? 'Add & Save Rates' : 'Save Pricing Rates')}
+          </Text>
         </TouchableOpacity>
       )}
     </View>
@@ -2867,5 +3252,19 @@ const styles = StyleSheet.create({
     fontFamily: fonts.regular,
     textAlign: 'center',
     lineHeight: 18,
+  },
+  liveCcGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 8,
+  },
+  liveCcChip: {
+    minWidth: '30%',
+    flexGrow: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 6,
+    borderWidth: 1,
   },
 });

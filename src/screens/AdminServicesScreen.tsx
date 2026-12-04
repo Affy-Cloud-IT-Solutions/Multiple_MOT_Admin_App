@@ -33,7 +33,8 @@ export default function AdminServicesScreen({ navigation }: any) {
     selectCatalogServices,
   } = useAppValues();
 
-  const isGarageAdmin = user?.role === 'garage_admin' || user?.role === 'admin';
+  const isGarageAdmin =
+    user?.role === 'garage_admin' || user?.role === 'admin' || user?.role === 'super_admin';
   const isStaff = user?.role === 'staff';
 
   // Selected Garage resolution
@@ -87,7 +88,7 @@ export default function AdminServicesScreen({ navigation }: any) {
         buildCatalogSelections(
           resolvedGroups,
           garageSvcs,
-          Boolean(freshGarage?.servicesConfigured ?? true)
+          Boolean(freshGarage?.servicesConfigured ?? (garageSvcs.length > 0))
         )
       );
       hasLoadedOnceRef.current = true;
@@ -150,6 +151,7 @@ export default function AdminServicesScreen({ navigation }: any) {
       if (latestServices && catalogGroups.length > 0) {
         setCatalogSelections(buildCatalogSelections(catalogGroups, latestServices, true));
       }
+      fetchCurrentGarage().catch(() => null);
 
       Alert.alert(
         'Pricing & Services Saved! 🏷️',

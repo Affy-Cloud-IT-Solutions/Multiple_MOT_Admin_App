@@ -425,7 +425,7 @@ export default function GarageSetupScreen({ route, navigation }: any) {
       buildCatalogSelections(
         catalog,
         currentGarage?.services || [],
-        Boolean(currentGarage?.servicesConfigured ?? true)
+        Boolean(currentGarage?.servicesConfigured ?? ((currentGarage?.services || []).length > 0))
       )
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps

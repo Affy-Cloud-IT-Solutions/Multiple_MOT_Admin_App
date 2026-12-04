@@ -1226,6 +1226,44 @@ export default function SuperAdminGaragesScreen({ navigation }: any) {
                       </View>
                     </View>
 
+                    {/* Live Services Status Indicator */}
+                    {(() => {
+                      const activeSvcCount = Array.isArray(garageDetails?.services)
+                        ? garageDetails.services.filter((s: any) => s && s.isActive !== false).length
+                        : 0;
+                      const servicesReady = activeSvcCount > 0;
+                      return (
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            backgroundColor: servicesReady ? '#10B98112' : '#F59E0B15',
+                            borderColor: servicesReady ? '#10B98140' : '#F59E0B50',
+                            borderWidth: 1,
+                            borderRadius: 8,
+                            paddingHorizontal: 10,
+                            paddingVertical: 8,
+                            marginBottom: 10,
+                          }}
+                        >
+                          <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
+                            <MaterialCommunityIcons
+                              name={servicesReady ? 'check-circle-outline' : 'alert-circle-outline'}
+                              size={16}
+                              color={servicesReady ? '#10B981' : '#D97706'}
+                              style={{ marginRight: 6 }}
+                            />
+                            <Text style={{ fontFamily: fonts.bold, fontSize: 11.5, color: servicesReady ? '#059669' : '#B45309', flex: 1 }}>
+                              {servicesReady
+                                ? `${activeSvcCount} ${activeSvcCount === 1 ? 'Service' : 'Services'} Configured`
+                                : 'Services not added yet (Customer view is empty)'}
+                            </Text>
+                          </View>
+                        </View>
+                      );
+                    })()}
+
                     {/* Quick rate highlights */}
                     {(() => {
                       const midTier =
@@ -1808,7 +1846,7 @@ export default function SuperAdminGaragesScreen({ navigation }: any) {
               <View style={[styles.uploadInfoBanner, { backgroundColor: '#0284C710', borderColor: '#0284C730' }]}>
                 <MaterialCommunityIcons name="information-outline" size={18} color="#0284C7" style={{ marginTop: 2 }} />
                 <Text style={[styles.uploadInfoBannerText, { color: theme.colors.text }]}>
-                  Ensure your spreadsheet includes the exact columns below. The system automatically validates every row before adding garages to the live platform.
+                  Ensure your spreadsheet includes the exact columns below. Imported garages start with no default services so customers see an empty list until the garage adds services and saves its rates.
                 </Text>
               </View>
 

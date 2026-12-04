@@ -612,7 +612,14 @@ export default function AdminDashboardScreen({ navigation }: any) {
                 <MaterialCommunityIcons name="tag-multiple-outline" size={22} color="#8B5CF6" />
               </View>
               <Text style={[styles.quickActionTitle, { color: theme.colors.text }]}>Services & Pricing</Text>
-              <Text style={[styles.quickActionSubtitle, { color: theme.colors.placeholder }]}>Configure garage rates</Text>
+              <Text
+                style={[
+                  styles.quickActionSubtitle,
+                  { color: !hasServices ? '#D97706' : theme.colors.placeholder },
+                ]}
+              >
+                {!hasServices ? 'Not added yet • Add & save rates' : 'Configure garage rates'}
+              </Text>
             </TouchableOpacity>
           ) : (
             <TouchableOpacity
