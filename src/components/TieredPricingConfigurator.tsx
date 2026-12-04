@@ -74,6 +74,35 @@ export function buildScaledCcPricing(basePrice: number, enabled = true): Service
   return out;
 }
 
+export function getCatalogRoutineKey(serviceName: string = ''): keyof ServicingTierPrice | null {
+  const n = serviceName.trim().toLowerCase();
+  if (n.includes('interim')) return 'interim';
+  if (n.includes('major')) return 'major';
+  if (n.includes('full')) return 'full';
+  if (n.includes('oil') && n.includes('filter')) return 'oilChange';
+  return null;
+}
+
+export function isClass4MotCatalogItem(serviceName: string = '', category: string = ''): boolean {
+  const n = serviceName.trim().toLowerCase();
+  const c = category.trim().toLowerCase();
+  if (n.includes('class 7') || n.includes('safety check')) return false;
+  return n.includes('mot test (class 4)') || n === 'mot test' || n === 'class 4 mot' || (c === 'mot' && n.includes('mot'));
+}
+
+function buildCcPricingFromTiers(
+  tiersMap: GaragePricing['servicingTiers'] | undefined,
+  routineKey: keyof ServicingTierPrice,
+  fallbackPrice = 45
+): ServiceCcPricing {
+  const out: ServiceCcPricing = { enabled: true };
+  CC_BRACKET_META.forEach((b) => {
+    const val = Number(tiersMap?.[b.key]?.[routineKey]);
+    out[b.key] = !isNaN(val) && val >= 0 ? val : Math.round(fallbackPrice * b.scaleFactor);
+  });
+  return out;
+}
+
 export function buildCatalogSelections(
   catalog: ServiceCatalogGroup[],
   savedServices: any[] = [],
@@ -270,6 +299,51 @@ export default function TieredPricingConfigurator({
     onChange(cleanNext);
   };
 
+  const syncCatalogFromTiers = useCallback(
+    (nextTiers: GaragePricing['servicingTiers']) => {
+      if (!effectiveSelections.length) return;
+      let changed = false;
+      const nextSelections = effectiveSelections.map((item) => {
+        const routineKey = getCatalogRoutineKey(item.name);
+        if (!routineKey) return item;
+        const stdVal = Number(nextTiers?.['1501_to_2000']?.[routineKey] ?? item.price ?? 45);
+        const nextCc = buildCcPricingFromTiers(nextTiers, routineKey, stdVal);
+        changed = true;
+        return {
+          ...item,
+          price: String(stdVal),
+          ccPricing: nextCc,
+        };
+      });
+      if (changed) {
+        updateSelections(nextSelections);
+      }
+    },
+    [effectiveSelections, updateSelections]
+  );
+
+  const syncCatalogFromMot = useCallback(
+    (motPrice: number) => {
+      if (!effectiveSelections.length) return;
+      let changed = false;
+      const nextSelections = effectiveSelections.map((item) => {
+        if (!isClass4MotCatalogItem(item.name, item.category)) return item;
+        changed = true;
+        return {
+          ...item,
+          price: String(motPrice),
+          ccPricing: item.ccPricing?.enabled
+            ? { ...item.ccPricing, '1501_to_2000': motPrice }
+            : item.ccPricing,
+        };
+      });
+      if (changed) {
+        updateSelections(nextSelections);
+      }
+    },
+    [effectiveSelections, updateSelections]
+  );
+
   const handleUpdatePrice = (serviceKey: keyof ServicingTierPrice, rawVal: string) => {
     const sanitized = rawVal.replace(/[^0-9.]/g, '');
     const num = parseFloat(sanitized) || 0;
@@ -284,6 +358,7 @@ export default function TieredPricingConfigurator({
       ...pricing,
       servicingTiers: updatedTiers,
     });
+    syncCatalogFromTiers(updatedTiers);
   };
 
   // Quick Adjustment tools
@@ -311,6 +386,7 @@ export default function TieredPricingConfigurator({
               ...pricing,
               servicingTiers: updatedTiers,
             });
+            syncCatalogFromTiers(updatedTiers);
           },
         },
       ]
@@ -336,6 +412,7 @@ export default function TieredPricingConfigurator({
               ...pricing,
               servicingTiers: updatedTiers,
             });
+            syncCatalogFromTiers(updatedTiers);
           },
         },
       ]
@@ -355,6 +432,9 @@ export default function TieredPricingConfigurator({
         standalonePrice: validNum,
       } as any,
     });
+    if (field === 'class4Standalone') {
+      syncCatalogFromMot(validNum);
+    }
   };
 
   const handleDeliveryChange = (
@@ -428,43 +508,122 @@ export default function TieredPricingConfigurator({
     [effectiveSelections]
   );
 
+  const syncPricingFromCatalogItem = useCallback(
+    (item: CatalogServiceSelection, nextPriceStr: string, nextCc: ServiceCcPricing) => {
+      const routineKey = getCatalogRoutineKey(item.name);
+      if (routineKey) {
+        const flatNum = Math.max(0, parseFloat(nextPriceStr) || 0);
+        const updatedTiers: any = { ...tiers };
+        CC_BRACKET_META.forEach((b) => {
+          const prevTier = tiers[b.key] || { interim: 118, full: 136, major: 149, oilChange: 89 };
+          const ccVal = nextCc?.enabled
+            ? Number(nextCc[b.key] ?? flatNum)
+            : flatNum;
+          updatedTiers[b.key] = {
+            ...prevTier,
+            [routineKey]: !isNaN(ccVal) && ccVal >= 0 ? ccVal : prevTier[routineKey],
+          };
+        });
+        emitPricingChange({
+          ...pricing,
+          servicingTiers: updatedTiers,
+        });
+        return;
+      }
+
+      if (isClass4MotCatalogItem(item.name, item.category)) {
+        const validMot = Math.max(0, parseFloat(nextPriceStr) || 0);
+        emitPricingChange({
+          ...pricing,
+          mot: {
+            enabled: true,
+            ...pricing.mot,
+            class4Standalone: validMot,
+            standalonePrice: validMot,
+          } as any,
+        });
+      }
+    },
+    [tiers, pricing]
+  );
+
   const handleToggleCatalogItem = (id: string) => {
     updateSelections(
-      effectiveSelections.map((item) => (item.id === id ? { ...item, selected: !item.selected } : item))
+      effectiveSelections.map((item) => {
+        if (item.id !== id) return item;
+        const nextSelected = !item.selected;
+        if (!nextSelected) {
+          return { ...item, selected: false };
+        }
+        const routineKey = getCatalogRoutineKey(item.name);
+        if (routineKey) {
+          const stdVal = Number(tiers?.['1501_to_2000']?.[routineKey] ?? (parseFloat(item.price) || 45));
+          return {
+            ...item,
+            selected: true,
+            price: String(stdVal),
+            ccPricing: buildCcPricingFromTiers(tiers, routineKey, stdVal),
+          };
+        }
+        if (isClass4MotCatalogItem(item.name, item.category)) {
+          const motRate = Number(pricing.mot?.class4Standalone ?? (pricing.mot as any)?.standalonePrice ?? (parseFloat(item.price) || 54));
+          return {
+            ...item,
+            selected: true,
+            price: String(motRate),
+          };
+        }
+        return { ...item, selected: true };
+      })
     );
   };
 
   const handleUpdateCatalogField = (id: string, field: 'price' | 'duration', rawVal: string) => {
     const clean = rawVal.replace(/[^0-9.]/g, '');
+    let syncedTarget: CatalogServiceSelection | null = null;
     updateSelections(
       effectiveSelections.map((item) => {
         if (item.id !== id) return item;
-        if (field === 'price' && item.ccPricing.enabled) {
-          return {
-            ...item,
-            price: clean,
-            ccPricing: { ...item.ccPricing, '1501_to_2000': parseFloat(clean) || 0 },
-          };
+        if (field === 'price') {
+          const updatedItem: CatalogServiceSelection = item.ccPricing.enabled
+            ? {
+                ...item,
+                price: clean,
+                ccPricing: { ...item.ccPricing, '1501_to_2000': parseFloat(clean) || 0 },
+              }
+            : { ...item, price: clean };
+          syncedTarget = updatedItem;
+          return updatedItem;
         }
         return { ...item, [field]: clean };
       })
     );
+    if (field === 'price' && syncedTarget) {
+      syncPricingFromCatalogItem(syncedTarget, (syncedTarget as CatalogServiceSelection).price, (syncedTarget as CatalogServiceSelection).ccPricing);
+    }
   };
 
   const handleToggleServiceCc = (id: string, enabled: boolean) => {
+    let syncedTarget: CatalogServiceSelection | null = null;
     updateSelections(
       effectiveSelections.map((item) => {
         if (item.id !== id) return item;
         const base = parseFloat(item.price) || 45;
+        const routineKey = getCatalogRoutineKey(item.name);
         const hasValues = CC_BRACKET_META.some((b) => item.ccPricing?.[b.key] !== undefined);
         const nextCc = enabled
           ? hasValues
             ? { ...item.ccPricing, enabled: true }
-            : buildScaledCcPricing(base, true)
+            : (routineKey ? buildCcPricingFromTiers(tiers, routineKey, base) : buildScaledCcPricing(base, true))
           : { ...item.ccPricing, enabled: false };
-        return { ...item, ccPricing: nextCc };
+        const updatedItem = { ...item, ccPricing: nextCc };
+        syncedTarget = updatedItem;
+        return updatedItem;
       })
     );
+    if (syncedTarget) {
+      syncPricingFromCatalogItem(syncedTarget, (syncedTarget as CatalogServiceSelection).price, (syncedTarget as CatalogServiceSelection).ccPricing);
+    }
     if (enabled) {
       setExpandedServiceIds((prev) => ({ ...prev, [id]: true }));
     }
@@ -473,6 +632,7 @@ export default function TieredPricingConfigurator({
   const handleUpdateServiceCcPrice = (id: string, bracketKey: keyof GaragePricing['servicingTiers'], rawVal: string) => {
     const clean = rawVal.replace(/[^0-9.]/g, '');
     const num = parseFloat(clean);
+    let syncedTarget: CatalogServiceSelection | null = null;
     updateSelections(
       effectiveSelections.map((item) => {
         if (item.id !== id) return item;
@@ -481,23 +641,34 @@ export default function TieredPricingConfigurator({
           enabled: true,
           [bracketKey]: isNaN(num) ? 0 : num,
         };
-        return {
+        const updatedItem = {
           ...item,
           price: bracketKey === '1501_to_2000' ? String(isNaN(num) ? 0 : num) : item.price,
           ccPricing: nextCc,
         };
+        syncedTarget = updatedItem;
+        return updatedItem;
       })
     );
+    if (syncedTarget) {
+      syncPricingFromCatalogItem(syncedTarget, (syncedTarget as CatalogServiceSelection).price, (syncedTarget as CatalogServiceSelection).ccPricing);
+    }
   };
 
   const handleAutoScaleServiceCc = (id: string) => {
+    let syncedTarget: CatalogServiceSelection | null = null;
     updateSelections(
       effectiveSelections.map((item) => {
         if (item.id !== id) return item;
         const base = parseFloat(item.price) || 45;
-        return { ...item, ccPricing: buildScaledCcPricing(base, true) };
+        const updatedItem = { ...item, ccPricing: buildScaledCcPricing(base, true) };
+        syncedTarget = updatedItem;
+        return updatedItem;
       })
     );
+    if (syncedTarget) {
+      syncPricingFromCatalogItem(syncedTarget, (syncedTarget as CatalogServiceSelection).price, (syncedTarget as CatalogServiceSelection).ccPricing);
+    }
   };
 
   // Live & Saved Services across the entire garage (Catalog + Routine CC + MOT + Approved Custom)
