@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useAppTheme } from '../context/ThemeContext';
-import { useAppValues, BASE_URL } from '../context/DataContext';
+import { useAppValues, BASE_URL, isPlatformAdminRole } from '../context/DataContext';
 import { validateEmail, validatePassword } from '../utils/validationUtils';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { fonts } from '../theme/theme';
@@ -46,7 +46,7 @@ export default function LoginScreen({ navigation }: any) {
         if (storedRefreshToken && storedUserJson) {
           const storedUser = JSON.parse(storedUserJson);
           console.log('[LOGIN] Verifying persisted session with refresh token...');
-          const isStaffRole = (role?: string) => role === 'admin' || role === 'staff' || role === 'garage_admin';
+          const isStaffRole = (role?: string) => isPlatformAdminRole(role) || role === 'staff' || role === 'garage_admin';
 
           // Make the shared session aware of the stored tokens, then refresh through the app's single,
           // de-duplicated refresh (so it can't race another refresh with the same token)
@@ -122,7 +122,7 @@ export default function LoginScreen({ navigation }: any) {
       setUser(data.user);
 
       // Navigate based on actual backend user role
-      if (data.user?.role === 'admin' || data.user?.role === 'staff' || data.user?.role === 'garage_admin') {
+      if (isPlatformAdminRole(data.user?.role) || data.user?.role === 'staff' || data.user?.role === 'garage_admin') {
         navigation.replace('Main');
       } else {
         Alert.alert('Access Denied', 'This app is strictly for staff and admins.');

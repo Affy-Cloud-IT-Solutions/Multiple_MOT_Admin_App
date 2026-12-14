@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useAppTheme } from '../context/ThemeContext';
-import { useAppValues } from '../context/DataContext';
+import { useAppValues, isPlatformAdminRole } from '../context/DataContext';
 import { fonts } from '../theme/theme';
 import HeaderMenuButton from '../components/HeaderMenuButton';
 import { resolveImageUrl } from '../utils/imageUtils';
@@ -55,7 +55,7 @@ export default function ProfileScreen({ navigation }: any) {
   const [savingPlatformSetting, setSavingPlatformSetting] = useState(false);
 
   React.useEffect(() => {
-    if (user?.role === 'admin' && typeof getPlatformSettings === 'function') {
+    if (isPlatformAdminRole(user?.role) && typeof getPlatformSettings === 'function') {
       let isMounted = true;
       setLoadingPlatformSettings(true);
       getPlatformSettings()
@@ -237,9 +237,8 @@ export default function ProfileScreen({ navigation }: any) {
 
   // Get role color
   const getRoleColor = (role: string) => {
+    if (isPlatformAdminRole(role)) return '#7C3AED';
     switch (role) {
-      case 'admin':
-        return '#7C3AED';
       case 'garage_admin':
         return '#D97706';
       case 'staff':
@@ -250,9 +249,8 @@ export default function ProfileScreen({ navigation }: any) {
   };
 
   const getRoleIcon = (role: string) => {
+    if (isPlatformAdminRole(role)) return 'shield-account';
     switch (role) {
-      case 'admin':
-        return 'shield-account';
       case 'garage_admin':
         return 'garage';
       case 'staff':
@@ -275,7 +273,7 @@ export default function ProfileScreen({ navigation }: any) {
       showsVerticalScrollIndicator={false}
     >
       {/* Top Header bar with drawer menu for garage admin and staff */}
-      {user?.role !== 'admin' && (
+      {!isPlatformAdminRole(user?.role) && (
         <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingTop: 16, paddingBottom: 6 }}>
           <HeaderMenuButton style={{ marginRight: 10 }} />
           <Text style={{ fontSize: 20, fontFamily: fonts.bold, color: theme.colors.text }}>Settings & Profile</Text>
@@ -370,7 +368,7 @@ export default function ProfileScreen({ navigation }: any) {
                   { color: getRoleColor(user.role) },
                 ]}
               >
-                {user.role === 'admin'
+                {isPlatformAdminRole(user.role)
                   ? 'Super Admin'
                   : user.role === 'garage_admin'
                   ? 'Garage Admin'
@@ -633,7 +631,7 @@ export default function ProfileScreen({ navigation }: any) {
       )}
 
       {/* Super Admin Platform Governance & Visibility */}
-      {user?.role === 'admin' && (
+      {isPlatformAdminRole(user?.role) && (
         <Section title="Platform Governance & Visibility" theme={theme}>
           <SettingRow
             icon="shield-account"

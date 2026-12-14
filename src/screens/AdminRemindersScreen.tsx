@@ -1,15 +1,26 @@
 import React, { useState } from 'react';
-import { View, StyleSheet, ScrollView, Text, TextInput, TouchableOpacity, Alert, ActivityIndicator, Linking } from 'react-native';
+import { View, StyleSheet, ScrollView, Text, TextInput, TouchableOpacity, Alert, ActivityIndicator, Linking, RefreshControl } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useAppTheme } from '../context/ThemeContext';
 import { useAppValues, BASE_URL } from '../context/DataContext';
+import { usePaginatedList } from '../hooks/usePaginatedList';
+import LoadMoreFooter from '../components/LoadMoreFooter';
 import { fonts } from '../theme/theme';
 import { formatAuditDateTime } from '../utils/dateUtils';
 
 export default function AdminRemindersScreen() {
   const { theme } = useAppTheme();
-  const { audits, vehicles, customers, alerts, token, authFetch } = useAppValues();
+  const { audits, vehicles, alerts, token, authFetch } = useAppValues();
   const [activeTab, setActiveTab] = useState<'logs' | 'reports' | 'templates'>('logs');
+
+  const logsPagination = usePaginatedList<any>({
+    endpoint: '/audit',
+    authFetch,
+    dataKey: 'audits',
+    limit: 20,
+    enabled: activeTab === 'logs',
+  });
+  const paginatedLogs = logsPagination.items;
 
   // MOT Due Template state (DVSA 30-day window)
   const [motTemplate, setMotTemplate] = useState(
@@ -118,7 +129,21 @@ export default function AdminRemindersScreen() {
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        onScroll={activeTab === 'logs' ? logsPagination.handleScrollNearEnd : undefined}
+        scrollEventThrottle={300}
+        refreshControl={
+          activeTab === 'logs' ? (
+            <RefreshControl
+              refreshing={logsPagination.refreshing}
+              onRefresh={() => logsPagination.refresh()}
+              colors={[theme.colors.primary]}
+            />
+          ) : undefined
+        }
+      >
         {activeTab === 'logs' && (
           // AUDIT TRAIL / LOGS VIEW
           <View style={styles.tabContent}>
@@ -127,13 +152,18 @@ export default function AdminRemindersScreen() {
               Real-time records of sent messages, vehicle updates, and customer responses.
             </Text>
 
-            {audits.length === 0 ? (
+            {logsPagination.loading && paginatedLogs.length === 0 ? (
+              <View style={styles.emptyContainer}>
+                <ActivityIndicator size="large" color={theme.colors.primary} />
+                <Text style={[styles.emptyText, { color: theme.colors.placeholder, marginTop: 12 }]}>Loading logs...</Text>
+              </View>
+            ) : paginatedLogs.length === 0 ? (
               <View style={styles.emptyContainer}>
                 <MaterialCommunityIcons name="clipboard-text-play-outline" size={48} color={theme.colors.placeholder} style={{ marginBottom: 12 }} />
                 <Text style={[styles.emptyText, { color: theme.colors.placeholder }]}>No logs recorded.</Text>
               </View>
             ) : (
-              audits.map((log) => {
+              paginatedLogs.map((log) => {
                 // Determine left border color and icon based on activity
                 let borderLeftColor = theme.colors.primary;
                 let iconName = 'bell-outline';
@@ -169,6 +199,14 @@ export default function AdminRemindersScreen() {
                 );
               })
             )}
+            <LoadMoreFooter
+              itemCount={paginatedLogs.length}
+              totalCount={logsPagination.totalCount}
+              hasMore={logsPagination.hasMore}
+              loadingMore={logsPagination.loadingMore}
+              onLoadMore={logsPagination.loadMore}
+              label="Load More Logs"
+            />
           </View>
         )}
 

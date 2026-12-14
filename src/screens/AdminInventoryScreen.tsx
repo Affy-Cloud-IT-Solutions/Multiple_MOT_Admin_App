@@ -25,6 +25,8 @@ import {
 } from '../context/DataContext';
 import HeaderMenuButton from '../components/HeaderMenuButton';
 import { fonts } from '../theme/theme';
+import { usePaginatedList } from '../hooks/usePaginatedList';
+import LoadMoreFooter from '../components/LoadMoreFooter';
 
 const { width } = Dimensions.get('window');
 
@@ -70,6 +72,7 @@ export default function AdminInventoryScreen({ navigation }: any) {
     addInventoryItem,
     updateInventoryItem,
     adjustInventoryStock,
+    authFetch,
   } = useAppValues();
 
   // Search & Filter State
@@ -118,15 +121,24 @@ export default function AdminInventoryScreen({ navigation }: any) {
   const [historyModalVisible, setHistoryModalVisible] = useState(false);
   const [historyItem, setHistoryItem] = useState<InventoryItem | null>(null);
 
-  // Load Data
+  const inventoryPagination = usePaginatedList<InventoryItem>({
+    endpoint: '/inventory',
+    authFetch,
+    dataKey: 'data',
+    limit: 20,
+    params: {
+      search: searchQuery.trim() || undefined,
+      category: selectedCategory !== 'ALL' ? selectedCategory : undefined,
+      subCategory: selectedSubCategory !== 'ALL' ? selectedSubCategory : undefined,
+      status: statusFilter !== 'all' ? statusFilter : undefined,
+      sortBy,
+    },
+  });
+
+  // Load metadata (KPIs, categories, units)
   const loadData = useCallback(async () => {
     try {
       await Promise.all([
-        fetchInventory({
-          search: searchQuery,
-          category: selectedCategory,
-          status: statusFilter,
-        }),
         fetchInventoryStats(),
         fetchDynamicCategories(),
         fetchDynamicUnits(),
@@ -134,7 +146,7 @@ export default function AdminInventoryScreen({ navigation }: any) {
     } catch (e) {
       // Handled in context
     }
-  }, [fetchInventory, fetchInventoryStats, fetchDynamicCategories, fetchDynamicUnits, searchQuery, selectedCategory, statusFilter]);
+  }, [fetchInventoryStats, fetchDynamicCategories, fetchDynamicUnits]);
 
   useEffect(() => {
     loadData();
@@ -142,7 +154,7 @@ export default function AdminInventoryScreen({ navigation }: any) {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadData();
+    await Promise.all([loadData(), inventoryPagination.refresh()]);
     setRefreshing(false);
   };
 
@@ -204,47 +216,9 @@ export default function AdminInventoryScreen({ navigation }: any) {
     };
   }, [inventoryStats, inventoryItems]);
 
-  // Dynamically Filter & Sort Items
+  // Dynamically Filter & Sort Items (server-paginated items)
   const filteredAndSortedItems = useMemo(() => {
-    let list = [...(inventoryItems || [])];
-
-    // 1. Category Filter
-    if (selectedCategory !== 'ALL') {
-      list = list.filter((i) => (i.category || '').toLowerCase() === selectedCategory.toLowerCase());
-    }
-
-    // 2. Sub-Category Filter
-    if (selectedSubCategory !== 'ALL') {
-      list = list.filter((i) => (i.subCategory || '').toLowerCase() === selectedSubCategory.toLowerCase());
-    }
-
-    // 3. Status Filter
-    if (statusFilter !== 'all') {
-      if (statusFilter === 'Active') {
-        list = list.filter((i) => i.status === 'Active' && (i.quantity ?? 0) > 0);
-      } else if (statusFilter === 'Inactive') {
-        list = list.filter((i) => i.status === 'Inactive');
-      } else if (statusFilter === 'Out of Stock') {
-        list = list.filter((i) => i.status === 'Out of Stock' || (i.quantity ?? 0) <= 0);
-      }
-    }
-
-    // 4. Search Filter
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
-      list = list.filter(
-        (i) =>
-          (i.name && i.name.toLowerCase().includes(q)) ||
-          (i.sku && i.sku.toLowerCase().includes(q)) ||
-          (i.partNumber && i.partNumber.toLowerCase().includes(q)) ||
-          (i.brand && i.brand.toLowerCase().includes(q)) ||
-          (i.category && i.category.toLowerCase().includes(q)) ||
-          (i.subCategory && i.subCategory.toLowerCase().includes(q)) ||
-          (i.description && i.description.toLowerCase().includes(q))
-      );
-    }
-
-    // 5. Dynamic Sorting
+    let list = [...(inventoryPagination.items || [])];
     list.sort((a, b) => {
       if (sortBy === 'name') {
         return (a.name || '').localeCompare(b.name || '');
@@ -379,6 +353,7 @@ export default function AdminInventoryScreen({ navigation }: any) {
 
       setItemModalVisible(false);
       loadData();
+      inventoryPagination.refresh();
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Could not save inventory item.');
     } finally {
@@ -467,6 +442,7 @@ export default function AdminInventoryScreen({ navigation }: any) {
       );
       setAdjustModalVisible(false);
       loadData();
+      inventoryPagination.refresh();
     } catch (err: any) {
       Alert.alert('Adjustment Failed', err.message || 'Could not update stock.');
     } finally {
@@ -550,6 +526,8 @@ export default function AdminInventoryScreen({ navigation }: any) {
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
+        onScroll={inventoryPagination.handleScrollNearEnd}
+        scrollEventThrottle={300}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       >
         {/* ======================================================== */}
@@ -1097,6 +1075,14 @@ export default function AdminInventoryScreen({ navigation }: any) {
             })}
           </View>
         )}
+        <LoadMoreFooter
+          itemCount={filteredAndSortedItems.length}
+          totalCount={inventoryPagination.totalCount}
+          hasMore={inventoryPagination.hasMore}
+          loadingMore={inventoryPagination.loadingMore}
+          onLoadMore={inventoryPagination.loadMore}
+          label="Load More Parts"
+        />
       </ScrollView>
 
       {/* ======================================================== */}

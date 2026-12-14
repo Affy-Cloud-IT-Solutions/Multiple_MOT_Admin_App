@@ -3,7 +3,7 @@ import { TouchableOpacity, View, StyleSheet } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useDrawer } from '../context/DrawerContext';
 import { useAppTheme } from '../context/ThemeContext';
-import { useAppValues } from '../context/DataContext';
+import { useAppValues, isPlatformAdminRole } from '../context/DataContext';
 
 interface HeaderMenuButtonProps {
   style?: any;
@@ -17,7 +17,7 @@ export default function HeaderMenuButton({ style, color, size = 22 }: HeaderMenu
   const { alerts, user } = useAppValues();
 
   // If user is super admin, no drawer needed
-  if (user?.role === 'admin') {
+  if (isPlatformAdminRole(user?.role)) {
     return null;
   }
 

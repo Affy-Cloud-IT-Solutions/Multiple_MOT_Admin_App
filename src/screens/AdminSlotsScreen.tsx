@@ -15,7 +15,7 @@ import {
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAppTheme } from '../context/ThemeContext';
-import { useAppValues, BASE_URL } from '../context/DataContext';
+import { useAppValues, BASE_URL, isPlatformAdminRole } from '../context/DataContext';
 import { fonts } from '../theme/theme';
 import { formatShortDate } from '../utils/dateUtils';
 import HeaderMenuButton from '../components/HeaderMenuButton';
@@ -118,16 +118,6 @@ const ALL_SERVICES_ITEM: GarageServiceItem = {
   isActive: true,
 };
 
-const DEFAULT_SERVICES: GarageServiceItem[] = [
-  { name: 'MOT Test (Class 4)', category: 'MOT', price: 45, duration: 45, isActive: true },
-  { name: 'Interim Service', category: 'Servicing', price: 85, duration: 60, isActive: true },
-  { name: 'Full Service', category: 'Servicing', price: 155, duration: 120, isActive: true },
-  { name: 'Major Service', category: 'Servicing', price: 220, duration: 180, isActive: true },
-  { name: 'Engine Diagnostic & Scan', category: 'Diagnostics', price: 50, duration: 45, isActive: true },
-  { name: 'Front Brake Pads & Discs', category: 'Brakes', price: 130, duration: 60, isActive: true },
-  { name: 'Tyre Replacement & Balancing', category: 'Tyre replacement', price: 65, duration: 45, isActive: true },
-];
-
 // Format Date object to DD-MM-YYYY string
 function formatToDDMMYYYY(d: Date): string {
   const day = String(d.getDate()).padStart(2, '0');
@@ -144,7 +134,7 @@ export default function AdminSlotsScreen({ navigation, route }: any) {
   const { user, token, refreshData, garages, fetchGarageServices, alerts, authFetch } = useAppValues();
 
   const garageId = user?.garageId || (garages.length > 0 ? garages[0]._id || garages[0].id : '');
-  const isGarageAdmin = user?.role === 'garage_admin' || user?.role === 'admin';
+  const isGarageAdmin = user?.role === 'garage_admin' || isPlatformAdminRole(user?.role);
   const isStaff = user?.role === 'staff';
 
   // Selected service (defaults to All Services)
@@ -334,10 +324,9 @@ export default function AdminSlotsScreen({ navigation, route }: any) {
   useEffect(() => {
     if (garageId && fetchGarageServices) {
       fetchGarageServices(garageId)
-        .then((svcs: any[]) => {
-          if (Array.isArray(svcs) && svcs.length > 0) {
-            setGarageServices(svcs);
-          }
+        .then((svcs: any) => {
+          const list = Array.isArray(svcs) ? svcs : (Array.isArray(svcs?.services) ? svcs.services : []);
+          setGarageServices(list);
         })
         .catch(() => {});
     }
@@ -369,23 +358,17 @@ export default function AdminSlotsScreen({ navigation, route }: any) {
     refreshData();
   }, [fetchSlots, refreshData]);
 
-  // Computed available services list for the selector
+  // Computed available services list for the selector (strictly real garage services; never fake defaults)
   const availableServices = useMemo<GarageServiceItem[]>(() => {
     const raw: GarageServiceItem[] = (garageServices.length > 0
       ? garageServices
-      : (slotData?.services && slotData.services.length > 0 ? slotData.services : DEFAULT_SERVICES));
+      : (Array.isArray(slotData?.services) ? slotData.services : []))
+      .filter((s: any) => s && s.isActive !== false && (!s.isCustom || s.status === 'Approved'));
 
     const motItems = raw.filter(s => (s.category || '').toUpperCase() === 'MOT' || (s.name || '').toUpperCase().includes('MOT'));
     const nonMotItems = raw.filter(s => (s.category || '').toUpperCase() !== 'MOT' && !(s.name || '').toUpperCase().includes('MOT'));
 
-    const list: GarageServiceItem[] = [ALL_SERVICES_ITEM];
-    if (motItems.length > 0) {
-      list.push(...motItems);
-    } else {
-      list.push({ name: 'MOT Test (Class 4)', category: 'MOT', price: 45, duration: 45, isActive: true });
-    }
-    list.push(...nonMotItems);
-    return list;
+    return [ALL_SERVICES_ITEM, ...motItems, ...nonMotItems];
   }, [garageServices, slotData?.services]);
 
   // Is "All Services" selected?

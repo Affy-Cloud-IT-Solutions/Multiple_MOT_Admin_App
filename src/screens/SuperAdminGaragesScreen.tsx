@@ -12,11 +12,14 @@ import {
   Linking,
   Image,
   Switch,
+  RefreshControl,
 } from 'react-native';
 import { pick, types } from '@react-native-documents/picker';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useAppTheme } from '../context/ThemeContext';
 import { useAppValues, Garage, BASE_URL, DEFAULT_UK_BENCHMARK_PRICING } from '../context/DataContext';
+import { usePaginatedList } from '../hooks/usePaginatedList';
+import LoadMoreFooter from '../components/LoadMoreFooter';
 import { fonts } from '../theme/theme';
 import { formatShortDate } from '../utils/dateUtils';
 
@@ -406,26 +409,28 @@ export default function SuperAdminGaragesScreen({ navigation }: any) {
     }
   };
 
-  // Filter garages
-  const filteredGarages = garages.filter((g) => {
-    let matchesFilter = true;
-    if (selectedFilter === 'Approved') matchesFilter = g.status === 'Approved';
-    else if (selectedFilter === 'Pending') matchesFilter = g.status === 'Pending';
-    else if (selectedFilter === 'Suspended') matchesFilter = g.status === 'Suspended';
-    else if (selectedFilter === 'Directory') matchesFilter = g.isClaimed === false || g.source === 'EXCEL_IMPORT';
-    else if (selectedFilter === 'Claimed') matchesFilter = g.isClaimed === true;
+  // Filter garages (server-paginated list + chip counts from overview)
+  const garageQueryParams = {
+    search: searchQuery.trim() || undefined,
+    status: (selectedFilter === 'Approved' || selectedFilter === 'Pending' || selectedFilter === 'Suspended')
+      ? selectedFilter
+      : undefined,
+    claimed: selectedFilter === 'Claimed'
+      ? 'true'
+      : selectedFilter === 'Directory'
+      ? 'false'
+      : undefined,
+  };
 
-    const q = searchQuery.toLowerCase().trim();
-    const matchesSearch =
-      !q ||
-      g.name.toLowerCase().includes(q) ||
-      (g.address && g.address.toLowerCase().includes(q)) ||
-      (g.email && g.email.toLowerCase().includes(q)) ||
-      (g.phone && g.phone.toLowerCase().includes(q)) ||
-      (g.internalPhone && g.internalPhone.toLowerCase().includes(q));
-
-    return matchesFilter && matchesSearch;
+  const garagesPagination = usePaginatedList<Garage>({
+    endpoint: '/garages',
+    authFetch,
+    dataKey: 'garages',
+    limit: 20,
+    params: garageQueryParams,
   });
+
+  const filteredGarages = garagesPagination.items;
 
   // Until the garage sets its location, address/GPS are only the schema's central-London defaults
   const selectedLocationSet = Boolean(
@@ -595,8 +600,27 @@ export default function SuperAdminGaragesScreen({ navigation }: any) {
       <ScrollView
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
+        onScroll={garagesPagination.handleScrollNearEnd}
+        scrollEventThrottle={300}
+        refreshControl={
+          <RefreshControl
+            refreshing={garagesPagination.refreshing}
+            onRefresh={() => {
+              garagesPagination.refresh();
+              refreshData();
+            }}
+            colors={[theme.colors.primary]}
+          />
+        }
       >
-        {filteredGarages.length === 0 ? (
+        {garagesPagination.loading && filteredGarages.length === 0 ? (
+          <View style={[styles.emptyState, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
+            <ActivityIndicator size="large" color={theme.colors.primary} />
+            <Text style={[styles.emptyStateSubtitle, { color: theme.colors.placeholder, marginTop: 10 }]}>
+              Loading garages...
+            </Text>
+          </View>
+        ) : filteredGarages.length === 0 ? (
           <View style={[styles.emptyState, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
             <MaterialCommunityIcons name="garage-alert" size={48} color={theme.colors.placeholder} />
             <Text style={[styles.emptyStateTitle, { color: theme.colors.text }]}>No Garages Found</Text>
@@ -724,6 +748,14 @@ export default function SuperAdminGaragesScreen({ navigation }: any) {
             );
           })
         )}
+        <LoadMoreFooter
+          itemCount={filteredGarages.length}
+          totalCount={garagesPagination.totalCount}
+          hasMore={garagesPagination.hasMore}
+          loadingMore={garagesPagination.loadingMore}
+          onLoadMore={garagesPagination.loadMore}
+          label="Load More Garages"
+        />
       </ScrollView>
 
       {/* Garage Details & Management Modal */}

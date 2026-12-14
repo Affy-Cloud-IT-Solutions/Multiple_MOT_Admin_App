@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { View, StyleSheet, ScrollView, Text, TouchableOpacity, Alert, Modal, TextInput, ActivityIndicator, Linking } from 'react-native';
+import { View, StyleSheet, ScrollView, Text, TouchableOpacity, Alert, Modal, TextInput, ActivityIndicator, Linking, RefreshControl } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useAppTheme } from '../context/ThemeContext';
 import { fonts } from '../theme/theme';
-import { useAppValues } from '../context/DataContext';
+import { useAppValues, isPlatformAdminRole } from '../context/DataContext';
+import { usePaginatedList } from '../hooks/usePaginatedList';
+import LoadMoreFooter from '../components/LoadMoreFooter';
 import { formatBookingDate, formatDateTime } from '../utils/dateUtils';
 
 const STANDARD_SLOTS = [
@@ -54,20 +56,23 @@ const getSlotTimeDisplay = (item: any) => {
 
 export default function AdminAlertsScreen({ navigation }: any) {
   const { theme } = useAppTheme();
-  const { alerts, customers = [], approveAlert, acknowledgeAlert, rejectAlert, user, updateGarageStationStatus, updateGarageStatus, approveCustomService, rejectCustomService } = useAppValues();
+  const { customers = [], approveAlert, acknowledgeAlert, rejectAlert, user, authFetch, updateGarageStationStatus, updateGarageStatus, approveCustomService, rejectCustomService } = useAppValues();
 
-  // Show only pending actionable alerts:
-  // - On a multi-garage platform, vehicles belong to customer accounts (no approval needed for NEW_VEHICLE / SOLD)
-  // - Garage Admin only acts on bookings for their garage (BOOKED)
-  // - Super Admin acts on platform requests (GARAGE_REGISTRATION, GARAGE_DOCUMENT, NEW_STATION, CUSTOM_SERVICE)
-  const pendingAlerts = alerts.filter((a) => {
-    if (a.status !== 'Pending') return false;
-    if (a.type === 'NEW_VEHICLE' || a.type === 'SOLD') return false;
-    if (user?.role === 'admin') {
-      return true; // Super admin sees platform requests
-    }
-    return a.type === 'BOOKED';
+  const isSuperAdmin = isPlatformAdminRole(user?.role);
+  const alertsPagination = usePaginatedList<any>({
+    endpoint: '/alerts',
+    authFetch,
+    dataKey: 'alerts',
+    limit: 20,
+    params: {
+      status: 'Pending',
+      type: isSuperAdmin
+        ? 'GARAGE_REGISTRATION,GARAGE_DOCUMENT,NEW_STATION,CUSTOM_SERVICE,BOOKED'
+        : 'BOOKED',
+    },
   });
+
+  const pendingAlerts = alertsPagination.items;
 
   const extractId = (val: any): string => {
     if (!val) return '';
@@ -131,6 +136,7 @@ export default function AdminAlertsScreen({ navigation }: any) {
         message = alertType === 'BOOKED' ? 'Booking confirmed successfully!' : 'Request approved!';
       }
       Alert.alert('Approved', message);
+      alertsPagination.refresh();
     } catch (error: any) {
       Alert.alert('Error', error?.message || 'Could not approve request.');
     } finally {
@@ -196,6 +202,7 @@ export default function AdminAlertsScreen({ navigation }: any) {
         await acknowledgeAlert(alertId);
         Alert.alert('Rejected', 'Request has been rejected.');
       }
+      alertsPagination.refresh();
     } catch (error: any) {
       Alert.alert('Error', error?.message || 'Could not reject request.');
     } finally {
@@ -214,9 +221,25 @@ export default function AdminAlertsScreen({ navigation }: any) {
   };
 
   return (
-    <ScrollView style={[styles.container, { backgroundColor: theme.colors.background }]}>
+    <ScrollView
+      style={[styles.container, { backgroundColor: theme.colors.background }]}
+      onScroll={alertsPagination.handleScrollNearEnd}
+      scrollEventThrottle={300}
+      refreshControl={
+        <RefreshControl
+          refreshing={alertsPagination.refreshing}
+          onRefresh={() => alertsPagination.refresh()}
+          colors={[theme.colors.primary]}
+        />
+      }
+    >
       <View style={styles.listContainer}>
-        {pendingAlerts.length === 0 ? (
+        {alertsPagination.loading && pendingAlerts.length === 0 ? (
+          <View style={styles.emptyContainer}>
+            <ActivityIndicator size="large" color={theme.colors.primary} />
+            <Text style={[styles.emptyText, { color: theme.colors.placeholder, marginTop: 12 }]}>Loading pending alerts...</Text>
+          </View>
+        ) : pendingAlerts.length === 0 ? (
           <View style={styles.emptyContainer}>
             <MaterialCommunityIcons name="bell-off-outline" size={48} color={theme.colors.placeholder} style={{ marginBottom: 12 }} />
             <Text style={[styles.emptyText, { color: theme.colors.placeholder }]}>No pending action alerts.</Text>
@@ -509,6 +532,14 @@ export default function AdminAlertsScreen({ navigation }: any) {
             );
           })
         )}
+        <LoadMoreFooter
+          itemCount={pendingAlerts.length}
+          totalCount={alertsPagination.totalCount}
+          hasMore={alertsPagination.hasMore}
+          loadingMore={alertsPagination.loadingMore}
+          onLoadMore={alertsPagination.loadMore}
+          label="Load More Alerts"
+        />
       </View>
 
       {/* Reject Reason Modal */}

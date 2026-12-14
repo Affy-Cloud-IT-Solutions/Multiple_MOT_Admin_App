@@ -22,6 +22,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { formatDateWithWeekday, formatShortDate } from '../utils/dateUtils';
 import HeaderMenuButton from '../components/HeaderMenuButton';
 import JobSheetInvoiceModal from '../components/JobSheetInvoiceModal';
+import { usePaginatedList } from '../hooks/usePaginatedList';
+import LoadMoreFooter from '../components/LoadMoreFooter';
 
 const { width } = Dimensions.get('window');
 
@@ -257,7 +259,7 @@ const monthNames = [
 
 export default function BookedMotsScreen({ navigation }: any) {
   const { theme } = useAppTheme();
-  const { alerts, customers, approveAlert, acknowledgeAlert, rejectAlert, cancelBooking, startServiceBooking, updateInvoicePayment, refreshData } = useAppValues();
+  const { alerts, customers, approveAlert, acknowledgeAlert, rejectAlert, cancelBooking, startServiceBooking, updateInvoicePayment, refreshData, authFetch } = useAppValues();
   const [refreshing, setRefreshing] = useState(false);
   const [loadingAction, setLoadingAction] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -268,8 +270,30 @@ export default function BookedMotsScreen({ navigation }: any) {
   const [calendarModalVisible, setCalendarModalVisible] = useState(false);
   const [currentViewDate, setCurrentViewDate] = useState<Date>(new Date());
 
+  const apiBookingStatusParam =
+    statusFilter === 'PENDING' ? 'Pending'
+    : statusFilter === 'APPROVED' ? 'Approved'
+    : statusFilter === 'IN_PROGRESS' ? 'In Progress'
+    : statusFilter === 'COMPLETED' ? 'Completed'
+    : statusFilter === 'REJECTED' ? 'Rejected,Acknowledged'
+    : statusFilter === 'CANCELLED' ? 'Cancelled'
+    : undefined;
+
+  const bookingsPagination = usePaginatedList<AlertNotification>({
+    endpoint: '/alerts',
+    authFetch,
+    dataKey: 'alerts',
+    limit: 20,
+    params: {
+      type: 'BOOKED',
+      status: apiBookingStatusParam,
+      search: searchQuery.trim() || undefined,
+    },
+  });
+
   React.useEffect(() => {
     const unsubscribe = navigation.addListener('focus', () => {
+      bookingsPagination.refresh();
       refreshData();
     });
     return unsubscribe;
@@ -307,6 +331,7 @@ export default function BookedMotsScreen({ navigation }: any) {
             setLoadingAction(`pay_${bId}`);
             try {
               await updateInvoicePayment(item.invoiceId, { paymentStatus: 'Paid', paymentMethod: 'Cash' });
+              bookingsPagination.refresh();
               Alert.alert('Payment Confirmed ✓', 'Invoice marked as Paid and confirmation email sent to customer.');
             } catch (err: any) {
               Alert.alert('Update Failed', err?.message || 'Could not update payment status.');
@@ -448,18 +473,9 @@ export default function BookedMotsScreen({ navigation }: any) {
     },
   ];
 
-  // Filtered list based on status, date, and search query
+  // Filtered list from server-paginated bookings (date filter still applied on active page)
   const filteredBookings = useMemo(() => {
-    return bookedMots.filter((item) => {
-      // 1. Status filter
-      if (statusFilter === 'PENDING' && item.status !== 'Pending') return false;
-      if (statusFilter === 'APPROVED' && item.status !== 'Approved') return false;
-      if (statusFilter === 'IN_PROGRESS' && item.status !== 'In Progress' && item.status !== 'InProgress') return false;
-      if (statusFilter === 'COMPLETED' && item.status !== 'Completed') return false;
-      if (statusFilter === 'REJECTED' && (item.status !== 'Rejected' && item.status !== 'Acknowledged')) return false;
-      if (statusFilter === 'CANCELLED' && item.status !== 'Cancelled') return false;
-
-      // 2. Date filter
+    return bookingsPagination.items.filter((item) => {
       const itemYMD = toYMD(item.date);
       if (dateFilter === 'TODAY') {
         if (itemYMD !== todayYMD) return false;
@@ -470,18 +486,9 @@ export default function BookedMotsScreen({ navigation }: any) {
       } else if (dateFilter === 'CUSTOM' && selectedCustomDate) {
         if (itemYMD !== selectedCustomDate) return false;
       }
-
-      // 3. Search filter: Strictly according to Date, Registration Number, and Customer Name ONLY
-      if (searchQuery.trim()) {
-        const query = searchQuery.trim();
-        const matchesReg = matchesVrn(item.registrationNumber, query);
-        const matchesCust = matchesCustomer(item.customerName, query);
-        const matchesDateVal = matchesDate(item.date, query);
-        return matchesReg || matchesCust || matchesDateVal;
-      }
       return true;
     });
-  }, [bookedMots, statusFilter, dateFilter, selectedCustomDate, searchQuery, todayYMD, tomorrowYMD, weekEndYMD]);
+  }, [bookingsPagination.items, dateFilter, selectedCustomDate, todayYMD, tomorrowYMD, weekEndYMD]);
 
   // Individual bookings sorted by appointment date / newest created
   const sortedBookings = useMemo(() => {
@@ -498,7 +505,7 @@ export default function BookedMotsScreen({ navigation }: any) {
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      await refreshData();
+      await Promise.all([bookingsPagination.refresh(), refreshData()]);
     } catch (error) {
       console.error('[BOOKED MOTS] Refresh error:', error);
     } finally {
@@ -510,6 +517,7 @@ export default function BookedMotsScreen({ navigation }: any) {
     setLoadingAction(alertId);
     try {
       await approveAlert(alertId);
+      bookingsPagination.refresh();
       Alert.alert('Approved', 'MOT Booking has been confirmed successfully!');
     } catch (error: any) {
       Alert.alert('Error', error?.message || 'Could not approve booking.');
@@ -530,6 +538,7 @@ export default function BookedMotsScreen({ navigation }: any) {
             setLoadingAction(`start_${alertId}`);
             try {
               await startServiceBooking(alertId);
+              bookingsPagination.refresh();
               if (item) {
                 openJobSheet({ ...item, status: 'In Progress' });
               }
@@ -557,6 +566,7 @@ export default function BookedMotsScreen({ navigation }: any) {
     setLoadingAction(alertId);
     try {
       await rejectAlert(alertId, rejectionReason || 'Unavailable slot / Garage busy');
+      bookingsPagination.refresh();
       Alert.alert('Rejected', 'Booking request has been rejected.');
     } catch (error: any) {
       Alert.alert('Error', error?.message || 'Could not reject booking.');
@@ -586,6 +596,7 @@ export default function BookedMotsScreen({ navigation }: any) {
             setLoadingAction(`cancel_${alertId}`);
             try {
               await cancelBooking(alertId, 'Cancelled by garage staff');
+              bookingsPagination.refresh();
               Alert.alert('Booking Cancelled', `Booking for ${reg} has been cancelled and customer notified.`);
             } catch (error: any) {
               Alert.alert('Error', error?.message || 'Could not cancel booking.');
@@ -753,11 +764,18 @@ export default function BookedMotsScreen({ navigation }: any) {
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        onScroll={bookingsPagination.handleScrollNearEnd}
+        scrollEventThrottle={300}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[theme.colors.secondary]} />
         }
       >
-        {sortedBookings.length === 0 ? (
+        {bookingsPagination.loading && sortedBookings.length === 0 ? (
+          <View style={[styles.emptyContainer, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
+            <ActivityIndicator size="large" color={theme.colors.secondary} />
+            <Text style={[styles.emptySubtext, { color: theme.colors.placeholder, marginTop: 10 }]}>Loading bookings...</Text>
+          </View>
+        ) : sortedBookings.length === 0 ? (
           <View style={[styles.emptyContainer, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
             <MaterialCommunityIcons name="calendar-blank-outline" size={48} color={theme.colors.placeholder} style={{ marginBottom: 10 }} />
             <Text style={[styles.emptyText, { color: theme.colors.text }]}>No bookings found</Text>
@@ -1307,6 +1325,14 @@ export default function BookedMotsScreen({ navigation }: any) {
             );
           })
         )}
+        <LoadMoreFooter
+          itemCount={bookingsPagination.items.length}
+          totalCount={bookingsPagination.totalCount}
+          hasMore={bookingsPagination.hasMore}
+          loadingMore={bookingsPagination.loadingMore}
+          onLoadMore={bookingsPagination.loadMore}
+          label="Load More Bookings"
+        />
       </ScrollView>
 
       {/* Reject Reason Modal */}

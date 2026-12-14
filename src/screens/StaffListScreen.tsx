@@ -15,15 +15,25 @@ import { useAppValues } from '../context/DataContext';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { fonts } from '../theme/theme';
 import { formatShortDate } from '../utils/dateUtils';
+import { usePaginatedList } from '../hooks/usePaginatedList';
+import LoadMoreFooter from '../components/LoadMoreFooter';
 
 export default function StaffListScreen({ navigation }: any) {
   const { theme } = useAppTheme();
-  const { user, fetchStaffList, deleteStaffAccount } = useAppValues();
-  
-  const [staffList, setStaffList] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const { user, authFetch, deleteStaffAccount } = useAppValues();
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const staffPagination = usePaginatedList<any>({
+    endpoint: '/auth/staff',
+    authFetch,
+    dataKey: 'staff',
+    limit: 20,
+    enabled: user?.role !== 'staff',
+  });
+
+  const staffList = staffPagination.items;
+  const loading = staffPagination.loading && staffList.length === 0;
+  const refreshing = staffPagination.refreshing;
 
   if (user?.role === 'staff') {
     return (
@@ -53,25 +63,12 @@ export default function StaffListScreen({ navigation }: any) {
     );
   }
 
-  const loadStaff = async () => {
-    try {
-      const data = await fetchStaffList();
-      setStaffList(data);
-    } catch (error: any) {
-      Alert.alert('Error', error?.message || 'Failed to load staff list.');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
+  const loadStaff = () => {
+    return staffPagination.refresh();
   };
 
-  useEffect(() => {
-    loadStaff();
-  }, []);
-
   const onRefresh = () => {
-    setRefreshing(true);
-    loadStaff();
+    staffPagination.refresh();
   };
 
   const handleDeleteStaff = (staffId: string, name: string) => {
@@ -109,7 +106,9 @@ export default function StaffListScreen({ navigation }: any) {
         </TouchableOpacity>
         <Text style={[styles.navTitle, { color: theme.colors.text }]}>Staff Directory</Text>
         <View style={styles.badgeCount}>
-          <Text style={[styles.badgeText, { color: theme.colors.secondary }]}>{staffList.length}</Text>
+          <Text style={[styles.badgeText, { color: theme.colors.secondary }]}>
+            {staffPagination.totalCount || staffList.length}
+          </Text>
         </View>
       </View>
 
@@ -120,6 +119,8 @@ export default function StaffListScreen({ navigation }: any) {
       ) : (
         <ScrollView
           contentContainerStyle={styles.scrollContent}
+          onScroll={staffPagination.handleScrollNearEnd}
+          scrollEventThrottle={300}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[theme.colors.secondary]} />
           }
@@ -163,6 +164,14 @@ export default function StaffListScreen({ navigation }: any) {
               </View>
             ))
           )}
+          <LoadMoreFooter
+            itemCount={staffList.length}
+            totalCount={staffPagination.totalCount}
+            hasMore={staffPagination.hasMore}
+            loadingMore={staffPagination.loadingMore}
+            onLoadMore={staffPagination.loadMore}
+            label="Load More Staff"
+          />
         </ScrollView>
       )}
     </SafeAreaView>

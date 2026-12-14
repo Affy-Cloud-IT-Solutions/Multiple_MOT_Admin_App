@@ -19,26 +19,23 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function BookingScreen({ route, navigation }: any) {
   const { theme } = useAppTheme();
-  const { customers, addAlert, addAudit, user } = useAppValues();
+  const { customers, addAlert, addAudit, user, authFetch } = useAppValues();
 
   // Selected vehicle passed from CustomerPortalScreen
-  const vehicle = route?.params?.vehicle || {
-    registrationNumber: 'AB18 CDE',
-    make: 'FORD',
-    model: 'FOCUS TDCI',
-    customerId: 'c1',
-  };
+  const vehicle = route?.params?.vehicle || null;
 
   const isReschedule = route?.params?.isReschedule || false;
 
-  const customer = customers.find((c) => 
-    vehicle.customerId && (
-      String(c.id).toLowerCase() === String(vehicle.customerId || '').toLowerCase() ||
-      String(c._id).toLowerCase() === String(vehicle.customerId || '').toLowerCase()
-    )
-  ) || customers[0];
+  const customer = vehicle
+    ? (customers.find((c) =>
+        vehicle.customerId && (
+          String(c.id).toLowerCase() === String(vehicle.customerId || '').toLowerCase() ||
+          String(c._id).toLowerCase() === String(vehicle.customerId || '').toLowerCase()
+        )
+      ) || customers[0])
+    : undefined;
 
-  if (!customer) {
+  if (!vehicle || !customer) {
     return (
       <SafeAreaView style={[styles.container, { backgroundColor: theme.colors.background, justifyContent: 'center', alignItems: 'center' }]}>
         <ActivityIndicator size="large" color={theme.colors.primary} />
@@ -138,7 +135,7 @@ export default function BookingScreen({ route, navigation }: any) {
 
     setLoadingSlots(true);
     try {
-      const res = await fetch(`${BASE_URL}/garages/${garageId}/slots?date=${selectedDate}`);
+      const res = await authFetch(`${BASE_URL}/garages/${garageId}/slots?date=${selectedDate}`);
       if (res.ok) {
         const data = await res.json();
         setGarageSlots(data.slots || []);
@@ -151,7 +148,7 @@ export default function BookingScreen({ route, navigation }: any) {
     } finally {
       setLoadingSlots(false);
     }
-  }, [garageId, selectedDate]);
+  }, [garageId, selectedDate, authFetch]);
 
   useEffect(() => {
     fetchGarageSlots();

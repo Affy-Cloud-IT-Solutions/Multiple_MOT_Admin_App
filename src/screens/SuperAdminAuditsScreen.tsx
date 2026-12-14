@@ -7,19 +7,40 @@ import {
   TextInput,
   TouchableOpacity,
   ActivityIndicator,
+  RefreshControl,
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useAppTheme } from '../context/ThemeContext';
 import { useAppValues } from '../context/DataContext';
+import { usePaginatedList } from '../hooks/usePaginatedList';
+import LoadMoreFooter from '../components/LoadMoreFooter';
 import { fonts } from '../theme/theme';
 import { formatAuditDateTime } from '../utils/dateUtils';
 
 export default function SuperAdminAuditsScreen({ navigation }: any) {
   const { theme } = useAppTheme();
-  const { user, audits, refreshData } = useAppValues();
+  const { user, authFetch } = useAppValues();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<'ALL' | 'GARAGE' | 'CUSTOMER' | 'BOOKING' | 'VEHICLE' | 'REMINDER'>('ALL');
-  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const auditsPagination = usePaginatedList<any>({
+    endpoint: '/audit',
+    authFetch,
+    dataKey: 'audits',
+    limit: 25,
+    params: {
+      search: searchQuery.trim() || undefined,
+    },
+    enabled: user?.role !== 'staff',
+  });
+
+  useEffect(() => {
+    if (user?.role === 'staff') return;
+    const unsubscribe = navigation.addListener('focus', () => {
+      auditsPagination.refresh();
+    });
+    return unsubscribe;
+  }, [navigation, user?.role]);
 
   if (user?.role === 'staff') {
     return (
@@ -40,13 +61,6 @@ export default function SuperAdminAuditsScreen({ navigation }: any) {
       </View>
     );
   }
-
-  useEffect(() => {
-    const unsubscribe = navigation.addListener('focus', () => {
-      refreshData();
-    });
-    return unsubscribe;
-  }, [navigation]);
 
   const matchesCategory = (au: any, filterType: string) => {
     const act = (au.activity || '').toLowerCase();
@@ -71,14 +85,10 @@ export default function SuperAdminAuditsScreen({ navigation }: any) {
     return true;
   };
 
+  const audits = auditsPagination.items;
   const filteredAudits = audits.filter((au) => {
-    const act = (au.activity || '').toLowerCase();
-    const det = (au.details || '').toLowerCase();
-    const q = searchQuery.toLowerCase().trim();
-
     const matchesFilter = matchesCategory(au, selectedFilter);
-    const matchesSearch = !q || act.includes(q) || det.includes(q);
-    return matchesFilter && matchesSearch;
+    return matchesFilter;
   });
 
   const getFilterCount = (filterType: string) => {
@@ -124,17 +134,10 @@ export default function SuperAdminAuditsScreen({ navigation }: any) {
         </View>
         <TouchableOpacity
           style={[styles.refreshBtn, { borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}
-          disabled={isRefreshing}
-          onPress={async () => {
-            setIsRefreshing(true);
-            try {
-              await refreshData();
-            } finally {
-              setIsRefreshing(false);
-            }
-          }}
+          disabled={auditsPagination.refreshing || auditsPagination.loading}
+          onPress={() => auditsPagination.refresh()}
         >
-          {isRefreshing ? (
+          {auditsPagination.refreshing ? (
             <ActivityIndicator size="small" color={theme.colors.secondary} />
           ) : (
             <MaterialCommunityIcons name="refresh" size={20} color={theme.colors.secondary} />
@@ -189,8 +192,24 @@ export default function SuperAdminAuditsScreen({ navigation }: any) {
       <ScrollView
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
+        onScroll={auditsPagination.handleScrollNearEnd}
+        scrollEventThrottle={300}
+        refreshControl={
+          <RefreshControl
+            refreshing={auditsPagination.refreshing}
+            onRefresh={() => auditsPagination.refresh()}
+            colors={[theme.colors.primary]}
+          />
+        }
       >
-        {filteredAudits.length === 0 ? (
+        {auditsPagination.loading && filteredAudits.length === 0 ? (
+          <View style={[styles.emptyState, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
+            <ActivityIndicator size="large" color={theme.colors.primary} />
+            <Text style={[styles.emptyStateSubtitle, { color: theme.colors.placeholder, marginTop: 10 }]}>
+              Loading audit logs...
+            </Text>
+          </View>
+        ) : filteredAudits.length === 0 ? (
           <View style={[styles.emptyState, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
             <MaterialCommunityIcons name="clipboard-check-outline" size={44} color={theme.colors.placeholder} />
             <Text style={[styles.emptyStateTitle, { color: theme.colors.text }]}>No Logs Found</Text>
@@ -229,6 +248,14 @@ export default function SuperAdminAuditsScreen({ navigation }: any) {
             );
           })
         )}
+        <LoadMoreFooter
+          itemCount={audits.length}
+          totalCount={auditsPagination.totalCount}
+          hasMore={auditsPagination.hasMore}
+          loadingMore={auditsPagination.loadingMore}
+          onLoadMore={auditsPagination.loadMore}
+          label="Load More Logs"
+        />
       </ScrollView>
     </View>
   );

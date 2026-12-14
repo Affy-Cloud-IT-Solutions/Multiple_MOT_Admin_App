@@ -17,6 +17,8 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppTheme } from '../context/ThemeContext';
 import { useAppValues, ServiceCategory } from '../context/DataContext';
+import { usePaginatedList } from '../hooks/usePaginatedList';
+import LoadMoreFooter from '../components/LoadMoreFooter';
 import { fonts } from '../theme/theme';
 import { formatShortDate } from '../utils/dateUtils';
 import { CC_BRACKET_META } from '../components/TieredPricingConfigurator';
@@ -77,6 +79,7 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
   const { theme, isDarkMode } = useAppTheme();
   const {
     user,
+    authFetch,
     serviceCategories,
     fetchServiceCategories,
     createServiceCategory,
@@ -97,12 +100,43 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Platform Services State
+  // Platform Services & Category Filter
   const [platformServices, setPlatformServices] = useState<any[]>([]);
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('All');
 
   // Pending Custom Services Approvals State
   const [pendingCustomServices, setPendingCustomServices] = useState<any[]>([]);
+
+  // Paginated lists per tab
+  const categoriesPagination = usePaginatedList<ServiceCategory>({
+    endpoint: '/service-categories',
+    authFetch,
+    dataKey: 'categories',
+    limit: 20,
+    params: { includeInactive: 'true' },
+    enabled: activeTab === 'categories',
+  });
+
+  const servicesPagination = usePaginatedList<any>({
+    endpoint: '/services',
+    authFetch,
+    dataKey: 'services',
+    limit: 20,
+    params: {
+      all: 'true',
+      platformOnly: 'true',
+      category: selectedCategoryFilter !== 'All' ? selectedCategoryFilter : undefined,
+    },
+    enabled: activeTab === 'services',
+  });
+
+  const approvalsPagination = usePaginatedList<any>({
+    endpoint: '/services/pending-custom',
+    authFetch,
+    dataKey: 'services',
+    limit: 20,
+    enabled: activeTab === 'approvals',
+  });
 
   // Category Modal State
   const [categoryModalVisible, setCategoryModalVisible] = useState(false);
@@ -175,6 +209,9 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
     setActiveMenuCatId(null);
     setRefreshing(true);
     loadData();
+    categoriesPagination.refresh();
+    servicesPagination.refresh();
+    approvalsPagination.refresh();
   };
 
   // ─── CATEGORY HANDLERS ───
@@ -258,6 +295,7 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
 
       setCategoryModalVisible(false);
       loadData();
+      categoriesPagination.refresh();
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'Failed to save category.');
     } finally {
@@ -283,6 +321,7 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
               await deleteServiceCategory(catId);
               Alert.alert('Deleted', `Category "${cat.name}" has been removed.`);
               loadData();
+              categoriesPagination.refresh();
             } catch (err: any) {
               Alert.alert('Error', err?.message || 'Could not delete category.');
             } finally {
@@ -353,6 +392,7 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
       Alert.alert('Success', `Service "${cleanName}" created under category "${svcCategory}"! Garages can now select it.`);
       setServiceModalVisible(false);
       loadData();
+      servicesPagination.refresh();
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'Failed to create platform service.');
     } finally {
@@ -378,6 +418,7 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
               await deletePlatformService(svcId);
               Alert.alert('Deleted', `Service "${svc.name}" removed from platform catalog.`);
               loadData();
+              servicesPagination.refresh();
             } catch (err: any) {
               Alert.alert('Error', err?.message || 'Failed to remove service.');
             } finally {
@@ -399,6 +440,8 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
       await approveCustomService(svcId);
       Alert.alert('Approved!', `Custom service "${svc.name}" is now approved and live platform-wide!`);
       loadData();
+      approvalsPagination.refresh();
+      servicesPagination.refresh();
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'Failed to approve custom service.');
     } finally {
@@ -424,6 +467,7 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
       await rejectCustomService(svcId, reason);
       Alert.alert('Service Rejected', `Custom service "${rejectingSvc.name}" was rejected.`);
       loadData();
+      approvalsPagination.refresh();
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'Failed to reject service.');
     } finally {
@@ -432,14 +476,11 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
     }
   };
 
-  // Filtered platform services
-  const filteredServices = useMemo(() => {
-    if (selectedCategoryFilter === 'All') return platformServices;
-    const catLower = selectedCategoryFilter.toLowerCase().trim();
-    return platformServices.filter(
-      (s) => (s.category || '').toLowerCase().trim() === catLower
-    );
-  }, [platformServices, selectedCategoryFilter]);
+  const paginatedCategories = categoriesPagination.items.length > 0 ? categoriesPagination.items : serviceCategories;
+  const paginatedServicesList = servicesPagination.items;
+  const paginatedApprovalsList = approvalsPagination.items.length > 0 || approvalsPagination.totalCount === 0
+    ? approvalsPagination.items
+    : pendingCustomServices;
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.colors.background }]} edges={['top']}>
@@ -581,6 +622,12 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[theme.colors.primary]} />}
         showsVerticalScrollIndicator={false}
         onScrollBeginDrag={() => setActiveMenuCatId(null)}
+        onScroll={(e) => {
+          if (activeTab === 'categories') categoriesPagination.handleScrollNearEnd(e);
+          else if (activeTab === 'services') servicesPagination.handleScrollNearEnd(e);
+          else approvalsPagination.handleScrollNearEnd(e);
+        }}
+        scrollEventThrottle={300}
       >
         {/* ════════════ TAB 1: CATEGORIES ════════════ */}
         {activeTab === 'categories' && (
@@ -600,12 +647,12 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
               </Text>
             </View>
 
-            {loading && serviceCategories.length === 0 ? (
+            {categoriesPagination.loading && paginatedCategories.length === 0 ? (
               <View style={styles.loaderWrap}>
                 <ActivityIndicator size="large" color={theme.colors.primary} />
                 <Text style={{ marginTop: 10, color: theme.colors.placeholder }}>Loading categories...</Text>
               </View>
-            ) : serviceCategories.length === 0 ? (
+            ) : paginatedCategories.length === 0 ? (
               <View style={[styles.emptyCard, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
                 <MaterialCommunityIcons name="tag-off-outline" size={48} color={theme.colors.placeholder} />
                 <Text style={[styles.emptyTitle, { color: theme.colors.text }]}>No Categories Found</Text>
@@ -614,7 +661,7 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
                 </Text>
               </View>
             ) : (
-              serviceCategories.map((cat, idx) => {
+              paginatedCategories.map((cat, idx) => {
                 const catId = cat._id || cat.id || `cat_${idx}`;
                 const isDeleting = deletingCatId === catId;
                 const svcsInCat = platformServices.filter(
@@ -739,6 +786,14 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
                 );
               })
             )}
+            <LoadMoreFooter
+              itemCount={paginatedCategories.length}
+              totalCount={categoriesPagination.totalCount}
+              hasMore={categoriesPagination.hasMore}
+              loadingMore={categoriesPagination.loadingMore}
+              onLoadMore={categoriesPagination.loadMore}
+              label="Load More Categories"
+            />
           </View>
         )}
 
@@ -808,7 +863,12 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
             </ScrollView>
 
             {/* Services List */}
-            {filteredServices.length === 0 ? (
+            {servicesPagination.loading && paginatedServicesList.length === 0 ? (
+              <View style={styles.loaderWrap}>
+                <ActivityIndicator size="large" color={theme.colors.primary} />
+                <Text style={{ marginTop: 10, color: theme.colors.placeholder }}>Loading services...</Text>
+              </View>
+            ) : paginatedServicesList.length === 0 ? (
               <View style={[styles.emptyCard, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
                 <MaterialCommunityIcons name="tools" size={48} color={theme.colors.placeholder} />
                 <Text style={[styles.emptyTitle, { color: theme.colors.text }]}>No Services in "{selectedCategoryFilter}"</Text>
@@ -817,7 +877,7 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
                 </Text>
               </View>
             ) : (
-              filteredServices.map((svc, idx) => {
+              paginatedServicesList.map((svc, idx) => {
                 const sId = svc._id || svc.id || `svc_${idx}`;
                 const isDeleting = deletingSvcId === sId;
 
@@ -880,6 +940,14 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
                 );
               })
             )}
+            <LoadMoreFooter
+              itemCount={paginatedServicesList.length}
+              totalCount={servicesPagination.totalCount}
+              hasMore={servicesPagination.hasMore}
+              loadingMore={servicesPagination.loadingMore}
+              onLoadMore={servicesPagination.loadMore}
+              label="Load More Services"
+            />
           </View>
         )}
 
@@ -895,7 +963,12 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
               </Text>
             </View>
 
-            {pendingCustomServices.length === 0 ? (
+            {approvalsPagination.loading && paginatedApprovalsList.length === 0 ? (
+              <View style={styles.loaderWrap}>
+                <ActivityIndicator size="large" color={theme.colors.primary} />
+                <Text style={{ marginTop: 10, color: theme.colors.placeholder }}>Loading approvals...</Text>
+              </View>
+            ) : paginatedApprovalsList.length === 0 ? (
               <View style={[styles.emptyCard, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
                 <MaterialCommunityIcons name="check-decagram-outline" size={48} color="#10B981" />
                 <Text style={[styles.emptyTitle, { color: theme.colors.text }]}>All Caught Up!</Text>
@@ -904,7 +977,7 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
                 </Text>
               </View>
             ) : (
-              pendingCustomServices.map((svc) => {
+              paginatedApprovalsList.map((svc) => {
                 const sId = svc._id || svc.id;
                 const isActioning = actioningSvcId === sId;
 
@@ -1129,6 +1202,14 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
                 );
               })
             )}
+            <LoadMoreFooter
+              itemCount={paginatedApprovalsList.length}
+              totalCount={approvalsPagination.totalCount}
+              hasMore={approvalsPagination.hasMore}
+              loadingMore={approvalsPagination.loadingMore}
+              onLoadMore={approvalsPagination.loadMore}
+              label="Load More Requests"
+            />
           </View>
         )}
       </ScrollView>

@@ -14,7 +14,7 @@ import AdminInventoryScreen from '../screens/AdminInventoryScreen';
 import BookedMotsScreen from '../screens/BookedMotsScreen';
 import ProfileScreen from '../screens/ProfileScreen';
 import { useAppTheme } from '../context/ThemeContext';
-import { useAppValues } from '../context/DataContext';
+import { useAppValues, isPlatformAdminRole } from '../context/DataContext';
 
 import { fonts } from '../theme/theme';
 
@@ -24,7 +24,7 @@ export default function MainTabNavigator() {
   const { theme } = useAppTheme();
   const { user, pendingCustomServicesCount, fetchPendingCustomServices } = useAppValues();
 
-  const isSuperAdmin = user?.role === 'admin';
+  const isSuperAdmin = isPlatformAdminRole(user?.role);
   const isStaff = user?.role === 'staff';
 
   // Periodically fetch pending custom services count for Super Admin badges

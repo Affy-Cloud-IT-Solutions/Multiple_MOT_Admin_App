@@ -19,7 +19,7 @@ import {
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDrawer } from '../context/DrawerContext';
-import { useAppValues } from '../context/DataContext';
+import { useAppValues, isPlatformAdminRole } from '../context/DataContext';
 import { useAppTheme } from '../context/ThemeContext';
 import { fonts } from '../theme/theme';
 import { navigate } from '../navigation/NavigationService';
@@ -39,7 +39,7 @@ export default function GarageSidebarDrawer() {
   const animX = useRef(new Animated.Value(-DRAWER_WIDTH)).current;
 
   // Role checks
-  const isSuperAdmin = user?.role === 'admin';
+  const isSuperAdmin = isPlatformAdminRole(user?.role);
   const isStaff = user?.role === 'staff';
   const isGarageAdmin = user?.role === 'garage_admin';
 

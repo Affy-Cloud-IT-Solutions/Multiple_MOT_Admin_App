@@ -156,6 +156,11 @@ export interface UserProfile {
   garageId?: string;
 }
 
+export const isPlatformAdminRole = (role?: string | null): boolean => {
+  const r = String(role || '').trim().toLowerCase();
+  return r === 'admin' || r === 'super_admin';
+};
+
 export interface ServiceCcPricing {
   enabled: boolean;
   up_to_1200?: number;
@@ -851,7 +856,7 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
 
       console.log(`[DATA CONTEXT] Fetching data for role: ${role}`);
 
-      if (role === 'admin') {
+      if (isPlatformAdminRole(role)) {
         // Super Admin: fetches all garages, all platform customers, all vehicles, all audit logs, and pending custom services
         const [garagesRes, customersRes, vehiclesRes, auditsRes, pendingRes] = await Promise.all([
           authFetch(`${BASE_URL}/garages`),
@@ -2154,7 +2159,7 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
       if (!response.ok) {
         throw new Error(data.error || 'Failed to calculate garage quote');
       }
-      return data.quote;
+      return data?.quote || data;
     } catch (error) {
       console.error('[DATA CONTEXT] calculateGarageQuote error:', error);
       throw error;

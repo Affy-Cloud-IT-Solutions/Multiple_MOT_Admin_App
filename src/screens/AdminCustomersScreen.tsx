@@ -14,11 +14,14 @@ import {
   ActivityIndicator,
   Modal,
   KeyboardAvoidingView,
+  RefreshControl,
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useAppTheme } from '../context/ThemeContext';
 import { fonts } from '../theme/theme';
-import { useAppValues, BASE_URL } from '../context/DataContext';
+import { useAppValues, BASE_URL, isPlatformAdminRole } from '../context/DataContext';
+import { usePaginatedList } from '../hooks/usePaginatedList';
+import LoadMoreFooter from '../components/LoadMoreFooter';
 import SearchableDropdown from '../components/SearchableDropdown';
 import {
   validateFirstName,
@@ -40,8 +43,6 @@ export default function AdminCustomersScreen({ navigation }: any) {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGarageFilter, setSelectedGarageFilter] = useState<string>('ALL');
-  const [garageCustomers, setGarageCustomers] = useState<any[]>([]);
-  const [loadingGarageCusts, setLoadingGarageCusts] = useState<boolean>(false);
   const [expandedCustomerId, setExpandedCustomerId] = useState<string | null>(null);
   const [showAddCustomer, setShowAddCustomer] = useState(false);
   const [firstName, setFirstName] = useState('');
@@ -50,31 +51,18 @@ export default function AdminCustomersScreen({ navigation }: any) {
   const [mobile, setMobile] = useState('');
   const [address, setAddress] = useState('');
 
-  // Fetch customers specifically for selected garage when Super Admin changes filter
-  React.useEffect(() => {
-    if (user?.role === 'admin' && selectedGarageFilter !== 'ALL') {
-      setLoadingGarageCusts(true);
-      authFetch(`${BASE_URL}/customers?garageId=${selectedGarageFilter}`, {
-        headers: {
-        }
-      })
-        .then((res) => res.json())
-        .then((data) => {
-          if (Array.isArray(data)) {
-            setGarageCustomers(data);
-          } else {
-            setGarageCustomers([]);
-          }
-        })
-        .catch((err) => {
-          console.error('Error fetching garage customers:', err);
-          setGarageCustomers([]);
-        })
-        .finally(() => {
-          setLoadingGarageCusts(false);
-        });
-    }
-  }, [selectedGarageFilter, user?.role, token]);
+  const customersPagination = usePaginatedList<any>({
+    endpoint: '/customers',
+    authFetch,
+    dataKey: 'customers',
+    limit: 20,
+    params: {
+      search: searchQuery.trim() || undefined,
+      garageId: (isPlatformAdminRole(user?.role) && selectedGarageFilter !== 'ALL')
+        ? selectedGarageFilter
+        : undefined,
+    },
+  });
   
   // States for new customer's vehicle form
   const [addVehicleNow, setAddVehicleNow] = useState(true);
@@ -285,6 +273,7 @@ export default function AdminCustomersScreen({ navigation }: any) {
       setAddVehicleNow(true);
       
       setShowAddCustomer(false);
+      customersPagination.refresh();
       
       if (addVehicleNow) {
         Alert.alert('Success', 'Customer profile and vehicle created successfully!');
@@ -352,29 +341,7 @@ export default function AdminCustomersScreen({ navigation }: any) {
   };
 
 
-  const sourceCustomers = (user?.role === 'admin' && selectedGarageFilter !== 'ALL')
-    ? garageCustomers
-    : customers;
-
-  const filteredCustomers = sourceCustomers.filter((c) => {
-    const query = searchQuery.trim().toLowerCase();
-    if (!query) return true;
-
-    const nameMatch = `${c.firstName} ${c.lastName}`.toLowerCase().includes(query);
-    const emailMatch = (c.email || '').toLowerCase().includes(query);
-    const mobileMatch = (c.mobile || '').toLowerCase().includes(query);
-    const customerVehicles = vehicles.filter((v) => 
-      v.customerId && (
-        String(v.customerId).toLowerCase() === String(c.id || '').toLowerCase() ||
-        String(v.customerId).toLowerCase() === String(c._id || '').toLowerCase()
-      )
-    );
-    const regMatch = customerVehicles.some((v) =>
-      v.registrationNumber.toLowerCase().includes(query)
-    );
-
-    return nameMatch || emailMatch || mobileMatch || regMatch;
-  });
+  const filteredCustomers = customersPagination.items;
 
   const getStatusIcon = (status: string) => {
     switch(status) {
@@ -423,7 +390,7 @@ export default function AdminCustomersScreen({ navigation }: any) {
         </View>
 
         {/* Super Admin Garage Filter Selector - Horizontal Scroll */}
-        {user?.role === 'admin' && garages.length > 0 && (
+        {isPlatformAdminRole(user?.role) && garages.length > 0 && (
           <View style={{ paddingTop: 10, paddingBottom: 2 }}>
             <ScrollView
               horizontal
@@ -474,7 +441,19 @@ export default function AdminCustomersScreen({ navigation }: any) {
         )}
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+        onScroll={customersPagination.handleScrollNearEnd}
+        scrollEventThrottle={300}
+        refreshControl={
+          <RefreshControl
+            refreshing={customersPagination.refreshing}
+            onRefresh={() => customersPagination.refresh()}
+            colors={[theme.colors.primary]}
+          />
+        }
+      >
 
 
         {/* Customer List */}
@@ -483,7 +462,12 @@ export default function AdminCustomersScreen({ navigation }: any) {
           {"  "}Customers ({filteredCustomers.length})
         </Text> */}
 
-        {filteredCustomers.length === 0 ? (
+        {customersPagination.loading && filteredCustomers.length === 0 ? (
+          <View style={styles.emptyState}>
+            <ActivityIndicator size="large" color={theme.colors.primary} />
+            <Text style={[styles.emptyText, { color: theme.colors.placeholder, marginTop: 10 }]}>Loading customers...</Text>
+          </View>
+        ) : filteredCustomers.length === 0 ? (
           <View style={styles.emptyState}>
             <MaterialCommunityIcons name="account-off" size={48} color={theme.colors.placeholder} />
             <Text style={[styles.emptyText, { color: theme.colors.placeholder }]}>No customers found</Text>
@@ -978,6 +962,14 @@ export default function AdminCustomersScreen({ navigation }: any) {
             );
           })
         )}
+        <LoadMoreFooter
+          itemCount={filteredCustomers.length}
+          totalCount={customersPagination.totalCount}
+          hasMore={customersPagination.hasMore}
+          loadingMore={customersPagination.loadingMore}
+          onLoadMore={customersPagination.loadMore}
+          label="Load More Customers"
+        />
       </ScrollView>
 
       {/* Add New Customer Bottom Sheet Modal */}
