@@ -466,13 +466,15 @@ export default function JobSheetInvoiceModal({ visible, booking, onClose, onSucc
 
   // Download official A4 Tax Invoice PDF directly to device Files / Downloads
   const handleDownloadReceipt = async () => {
-    const targetId = invoiceNumber || bookingId;
+    const targetId = invoiceId || invoiceNumber || bookingId;
     if (!targetId) {
       Alert.alert('No Invoice', 'Please save or complete the service first to generate the tax invoice.');
       return;
     }
     const safeName = `Tax_Invoice_${(invoiceNumber || bookingId || 'bill').replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
-    const url = `${BASE_URL}/invoices/${targetId}/download?token=${token || ''}`;
+    const url = invoiceId || invoiceNumber
+      ? `${BASE_URL}/invoices/${encodeURIComponent(invoiceId || invoiceNumber)}/download`
+      : `${BASE_URL}/invoices/booking/${encodeURIComponent(bookingId)}/download`;
     await downloadReceiptFile({
       url,
       fileName: safeName,
