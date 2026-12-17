@@ -831,35 +831,46 @@ export default function SuperAdminCategoriesScreen({ navigation }: any) {
                 </Text>
               </TouchableOpacity>
 
-              {serviceCategories.map((c) => {
-                const isSelected = selectedCategoryFilter === c.name;
-                const count = platformServices.filter(
-                  (s) => (s.category || '').toLowerCase().trim() === c.name.toLowerCase().trim()
-                ).length;
+              {(() => {
+                const pillCats: Array<{ name: string }> = [...serviceCategories];
+                const seenCatLower = new Set(pillCats.map((c) => (c.name || '').toLowerCase().trim()));
+                platformServices.forEach((s) => {
+                  const cat = (s.category || '').trim();
+                  if (cat && !seenCatLower.has(cat.toLowerCase())) {
+                    seenCatLower.add(cat.toLowerCase());
+                    pillCats.push({ name: cat });
+                  }
+                });
+                return pillCats.map((c) => {
+                  const isSelected = selectedCategoryFilter === c.name;
+                  const count = platformServices.filter(
+                    (s) => (s.category || '').toLowerCase().trim() === c.name.toLowerCase().trim()
+                  ).length;
 
-                return (
-                  <TouchableOpacity
-                    key={c.name}
-                    onPress={() => setSelectedCategoryFilter(c.name)}
-                    style={[
-                      styles.filterPill,
-                      {
-                        backgroundColor: isSelected ? theme.colors.primary : theme.colors.card,
-                        borderColor: isSelected ? theme.colors.primary : theme.colors.border,
-                      },
-                    ]}
-                  >
-                    <Text
+                  return (
+                    <TouchableOpacity
+                      key={c.name}
+                      onPress={() => setSelectedCategoryFilter(c.name)}
                       style={[
-                        styles.filterPillText,
-                        { color: isSelected ? '#FFFFFF' : theme.colors.text },
+                        styles.filterPill,
+                        {
+                          backgroundColor: isSelected ? theme.colors.primary : theme.colors.card,
+                          borderColor: isSelected ? theme.colors.primary : theme.colors.border,
+                        },
                       ]}
                     >
-                      {c.name} ({count})
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
+                      <Text
+                        style={[
+                          styles.filterPillText,
+                          { color: isSelected ? '#FFFFFF' : theme.colors.text },
+                        ]}
+                      >
+                        {c.name} ({count})
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                });
+              })()}
             </ScrollView>
 
             {/* Services List */}

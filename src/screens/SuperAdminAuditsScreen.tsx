@@ -30,6 +30,7 @@ export default function SuperAdminAuditsScreen({ navigation }: any) {
     limit: 25,
     params: {
       search: searchQuery.trim() || undefined,
+      category: selectedFilter !== 'ALL' ? selectedFilter : undefined,
     },
     enabled: user?.role !== 'staff',
   });
@@ -62,38 +63,8 @@ export default function SuperAdminAuditsScreen({ navigation }: any) {
     );
   }
 
-  const matchesCategory = (au: any, filterType: string) => {
-    const act = (au.activity || '').toLowerCase();
-    const det = (au.details || '').toLowerCase();
-
-    if (filterType === 'ALL') return true;
-    if (filterType === 'GARAGE') {
-      return act.includes('garage') || det.includes('garage') || act.includes('staff') || act.includes('template');
-    }
-    if (filterType === 'CUSTOMER') {
-      return act.includes('customer') || det.includes('customer') || act.includes('login') || act.includes('signup');
-    }
-    if (filterType === 'BOOKING') {
-      return act.includes('booked') || act.includes('booking') || act.includes('reschedule') || det.includes('booked') || det.includes('booking') || det.includes('rescheduled');
-    }
-    if (filterType === 'VEHICLE') {
-      return act.includes('vehicle') || det.includes('vehicle') || act.includes('transferred') || act.includes('sold');
-    }
-    if (filterType === 'REMINDER') {
-      return act.includes('reminder') || det.includes('reminder') || act.includes('sent');
-    }
-    return true;
-  };
-
   const audits = auditsPagination.items;
-  const filteredAudits = audits.filter((au) => {
-    const matchesFilter = matchesCategory(au, selectedFilter);
-    return matchesFilter;
-  });
-
-  const getFilterCount = (filterType: string) => {
-    return audits.filter((au) => matchesCategory(au, filterType)).length;
-  };
+  const filteredAudits = audits;
 
   const getEventIcon = (activity: string) => {
     const a = activity.toLowerCase();
@@ -161,7 +132,6 @@ export default function SuperAdminAuditsScreen({ navigation }: any) {
             { id: 'REMINDER', label: 'Reminders' },
           ] as const).map((filter) => {
             const isActive = selectedFilter === filter.id;
-            const count = getFilterCount(filter.id);
             return (
               <TouchableOpacity
                 key={filter.id}
@@ -180,7 +150,7 @@ export default function SuperAdminAuditsScreen({ navigation }: any) {
                     { color: isActive ? '#FFFFFF' : theme.colors.text }
                   ]}
                 >
-                  {filter.label} ({count})
+                  {filter.label}{isActive && !auditsPagination.loading ? ` (${auditsPagination.totalCount})` : ''}
                 </Text>
               </TouchableOpacity>
             );

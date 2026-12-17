@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
   StyleSheet,
@@ -19,6 +19,8 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 import { useAppTheme } from '../context/ThemeContext';
 import { fonts } from '../theme/theme';
 import { useAppValues, BASE_URL } from '../context/DataContext';
+import { usePaginatedList } from '../hooks/usePaginatedList';
+import LoadMoreFooter from '../components/LoadMoreFooter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { validateMotExpiryDate } from '../utils/validationUtils';
 import { formatShortDate, formatShortDayMonth, formatAuditDateTime } from '../utils/dateUtils';
@@ -29,7 +31,7 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 
 export default function CustomerDetailScreen({ route, navigation }: any) {
   const { theme } = useAppTheme();
-  const { customers, vehicles, alerts, audits, rescheduleBooking, refreshData, token, authFetch } = useAppValues();
+  const { user, customers, vehicles, alerts, rescheduleBooking, refreshData, token, authFetch } = useAppValues();
 
   const customerId = route.params?.customerId || route.params?.customer?.id || route.params?.customer?._id;
   const passedCustomer = route.params?.customer || null;
@@ -45,6 +47,39 @@ export default function CustomerDetailScreen({ route, navigation }: any) {
   );
 
   const customer = passedCustomer || localCustomer || fetchedCustomer;
+
+  const customerVehicles = vehicles.filter((v) => 
+    v.customerId && String(v.customerId).toLowerCase() === String(customerId || '').toLowerCase()
+  );
+  const customerBookings = alerts.filter((a) => 
+    a.type === 'BOOKED' && a.customerId && String(a.customerId).toLowerCase() === String(customerId || '').toLowerCase()
+  );
+
+  const auditMatchTerms = useMemo(() => {
+    if (!customer) return '';
+    const terms: string[] = [];
+    const fullName = `${customer.firstName || ''} ${customer.lastName || ''}`.trim();
+    if (fullName.length >= 2) terms.push(fullName);
+    if (customer.email && String(customer.email).trim().length >= 2) terms.push(String(customer.email).trim());
+    customerVehicles.forEach((v) => {
+      if (v.registrationNumber && String(v.registrationNumber).trim().length >= 2) {
+        terms.push(String(v.registrationNumber).trim());
+      }
+    });
+    return Array.from(new Set(terms)).join(',');
+  }, [customer, customerVehicles]);
+
+  const auditsPagination = usePaginatedList<any>({
+    endpoint: '/audit',
+    authFetch,
+    dataKey: 'audits',
+    limit: 20,
+    params: {
+      terms: auditMatchTerms || undefined,
+    },
+    enabled: activeTab === 'history' && Boolean(auditMatchTerms) && user?.role !== 'staff' && user?.role !== 'customer',
+  });
+  const customerAudits = auditsPagination.items;
 
   useEffect(() => {
     let isMounted = true;
@@ -87,23 +122,6 @@ export default function CustomerDetailScreen({ route, navigation }: any) {
     );
   }
 
-  // Filter lists
-  const customerVehicles = vehicles.filter((v) => 
-    v.customerId && String(v.customerId).toLowerCase() === String(customerId || '').toLowerCase()
-  );
-  const customerBookings = alerts.filter((a) => 
-    a.type === 'BOOKED' && a.customerId && String(a.customerId).toLowerCase() === String(customerId || '').toLowerCase()
-  );
-  
-  // Audits filtering
-  const customerAudits = audits.filter((a) => {
-    const detailsLower = a.details.toLowerCase();
-    const nameLower = `${customer.firstName} ${customer.lastName}`.toLowerCase();
-    const emailLower = customer.email.toLowerCase();
-    const hasVehiclePlate = customerVehicles.some((v) => detailsLower.includes(v.registrationNumber.toLowerCase()));
-    return detailsLower.includes(nameLower) || detailsLower.includes(emailLower) || hasVehiclePlate;
-  });
-
   const getBookingSlot = (makeModel: string) => {
     const parts = makeModel.split(' - Slot: ');
     return parts.length > 1 ? parts[1] : 'Morning';
@@ -116,7 +134,12 @@ export default function CustomerDetailScreen({ route, navigation }: any) {
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      await refreshData();
+      await Promise.all([
+        refreshData(),
+        activeTab === 'history' && auditMatchTerms && user?.role !== 'staff' && user?.role !== 'customer'
+          ? auditsPagination.refresh()
+          : Promise.resolve(),
+      ]);
     } catch (error) {
       console.error(error);
     } finally {
@@ -236,6 +259,8 @@ export default function CustomerDetailScreen({ route, navigation }: any) {
       {/* Tab Contents */}
       <ScrollView
         contentContainerStyle={styles.scrollContent}
+        onScroll={activeTab === 'history' ? auditsPagination.handleScrollNearEnd : undefined}
+        scrollEventThrottle={300}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[theme.colors.secondary]} />
         }
@@ -485,29 +510,46 @@ export default function CustomerDetailScreen({ route, navigation }: any) {
 
         {activeTab === 'history' && (
           <View>
-            <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Activity Logs ({customerAudits.length})</Text>
-            {customerAudits.length === 0 ? (
+            <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+              Activity Logs ({auditsPagination.totalCount || customerAudits.length})
+            </Text>
+            {auditsPagination.loading && customerAudits.length === 0 ? (
+              <View style={styles.emptyState}>
+                <ActivityIndicator size="large" color={theme.colors.secondary} />
+                <Text style={[styles.emptyText, { color: theme.colors.placeholder, marginTop: 10 }]}>Loading activity logs...</Text>
+              </View>
+            ) : customerAudits.length === 0 ? (
               <View style={styles.emptyState}>
                 <MaterialCommunityIcons name="clipboard-text-off-outline" size={48} color={theme.colors.placeholder} />
                 <Text style={[styles.emptyText, { color: theme.colors.placeholder }]}>No activity logged.</Text>
               </View>
             ) : (
-              customerAudits.map((a) => (
-                <View
-                  key={a.id}
-                  style={[styles.auditCard, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}
-                >
-                  <View style={styles.auditHeader}>
-                    <Text style={[styles.auditActivity, { color: theme.colors.text }]}>{a.activity}</Text>
-                    <Text style={{ fontSize: 10, color: theme.colors.placeholder }}>
-                      {formatAuditDateTime(a.date)}
+              <>
+                {customerAudits.map((a) => (
+                  <View
+                    key={a.id}
+                    style={[styles.auditCard, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}
+                  >
+                    <View style={styles.auditHeader}>
+                      <Text style={[styles.auditActivity, { color: theme.colors.text }]}>{a.activity}</Text>
+                      <Text style={{ fontSize: 10, color: theme.colors.placeholder }}>
+                        {formatAuditDateTime(a.date)}
+                      </Text>
+                    </View>
+                    <Text style={{ fontSize: 12, color: theme.colors.placeholder, marginTop: 4 }}>
+                      {a.details}
                     </Text>
                   </View>
-                  <Text style={{ fontSize: 12, color: theme.colors.placeholder, marginTop: 4 }}>
-                    {a.details}
-                  </Text>
-                </View>
-              ))
+                ))}
+                <LoadMoreFooter
+                  itemCount={customerAudits.length}
+                  totalCount={auditsPagination.totalCount}
+                  hasMore={auditsPagination.hasMore}
+                  loadingMore={auditsPagination.loadingMore}
+                  onLoadMore={auditsPagination.loadMore}
+                  label="Load More Logs"
+                />
+              </>
             )}
           </View>
         )}

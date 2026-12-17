@@ -683,7 +683,7 @@ export default function TieredPricingConfigurator({
     const names = Array.from(
       new Set(
         liveSavedServices
-          .map((s: any) => (s.isCustom && (!s.category || s.category === 'Others') ? 'Custom' : (s.category || 'Servicing')).trim())
+          .map((s: any) => (s.isCustom && (!s.category || s.category === 'Other') ? 'Custom' : (s.category || 'Servicing')).trim())
           .filter(Boolean)
       )
     );
@@ -693,7 +693,7 @@ export default function TieredPricingConfigurator({
   const filteredLiveSavedServices = useMemo(() => {
     const q = allSearch.trim().toLowerCase();
     return liveSavedServices.filter((s: any) => {
-      const cat = (s.isCustom && (!s.category || s.category === 'Others') ? 'Custom' : (s.category || 'Servicing')).trim();
+      const cat = (s.isCustom && (!s.category || s.category === 'Other') ? 'Custom' : (s.category || 'Servicing')).trim();
       if (allCategoryFilter !== 'All' && cat.toLowerCase() !== allCategoryFilter.toLowerCase()) {
         return false;
       }
@@ -1283,7 +1283,7 @@ export default function TieredPricingConfigurator({
             ) : (
               <View style={{ gap: 10 }}>
                 {filteredLiveSavedServices.map((svc: any, idx: number) => {
-                  const catLabel = (svc.isCustom && (!svc.category || svc.category === 'Others') ? 'Custom' : (svc.category || 'Servicing')).trim();
+                  const catLabel = (svc.isCustom && (!svc.category || svc.category === 'Other') ? 'Custom' : (svc.category || 'Servicing')).trim();
                   const ccOn = Boolean(svc.ccPricing?.enabled);
                   const ccValues = ccOn
                     ? CC_BRACKET_META.map((b) => Number(svc.ccPricing?.[b.key])).filter((n) => !isNaN(n) && n >= 0)
@@ -1778,11 +1778,10 @@ export default function TieredPricingConfigurator({
       )}
 
       {/* ══════════════════════════════════════════════════════════════════
-          SECTION 3: DELIVERY & MOBILITY OPTIONS (COMING SOON OVERLAY)
+          SECTION 3: DELIVERY & MOBILITY OPTIONS
           ══════════════════════════════════════════════════════════════════ */}
       {activeSection === 'delivery' && (
-        <View style={styles.comingSoonWrapper}>
-          <View style={[styles.sectionWrap, { opacity: 0.16 }]} pointerEvents="none">
+        <View style={styles.sectionWrap}>
             {/* Customer Drop-off */}
           <View style={[styles.contentCard, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
             <View style={styles.cardHeaderBox}>
@@ -1812,13 +1811,14 @@ export default function TieredPricingConfigurator({
               <View style={{ flex: 1, marginLeft: 10 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                   <Text style={[styles.cardHeaderTitle, { color: theme.colors.text }]}>Collect & Deliver</Text>
-                  <Switch
-                    value={Boolean(delivery.collectAndDeliver?.enabled)}
-                    onValueChange={(val) => handleDeliveryChange('collectAndDeliver', 'enabled', val)}
-                    trackColor={{ false: '#CBD5E1', true: '#10B981' }}
-                    thumbColor="#FFFFFF"
-                    ios_backgroundColor="#CBD5E1"
-                  />
+                    <Switch
+                      value={Boolean(delivery.collectAndDeliver?.enabled)}
+                      disabled={isStaffReadOnly}
+                      onValueChange={(val) => handleDeliveryChange('collectAndDeliver', 'enabled', val)}
+                      trackColor={{ false: '#CBD5E1', true: '#10B981' }}
+                      thumbColor="#FFFFFF"
+                      ios_backgroundColor="#CBD5E1"
+                    />
                 </View>
                 <Text style={[styles.cardHeaderSub, { color: theme.colors.placeholder, marginTop: 2 }]}>
                   Garage collects vehicle from customer address and returns it.
@@ -1887,6 +1887,7 @@ export default function TieredPricingConfigurator({
                   <Text style={[styles.cardHeaderTitle, { color: theme.colors.text }]}>Courtesy / Loan Car</Text>
                   <Switch
                     value={Boolean(delivery.courtesyCar?.enabled)}
+                    disabled={isStaffReadOnly}
                     onValueChange={(val) => handleDeliveryChange('courtesyCar', 'enabled', val)}
                     trackColor={{ false: '#CBD5E1', true: '#10B981' }}
                     thumbColor="#FFFFFF"
@@ -1932,39 +1933,6 @@ export default function TieredPricingConfigurator({
                 </View>
               </View>
             )}
-          </View>
-          </View>
-
-          {/* Frosted Blurred Overlay with Coming Soon Message */}
-          <View
-            style={[
-              styles.comingSoonOverlay,
-              { backgroundColor: isDarkMode ? 'rgba(11, 25, 44, 0.78)' : 'rgba(248, 250, 252, 0.82)' },
-            ]}
-          >
-            <View
-              style={[
-                styles.comingSoonCard,
-                {
-                  backgroundColor: isDarkMode ? 'rgba(30, 41, 59, 0.96)' : 'rgba(255, 255, 255, 0.96)',
-                  borderColor: theme.colors.border,
-                },
-              ]}
-            >
-              <View style={[styles.comingSoonIconCircle, { backgroundColor: '#1677FF18' }]}>
-                <MaterialCommunityIcons name="truck-delivery-outline" size={28} color="#1677FF" />
-              </View>
-              <View style={styles.comingSoonPill}>
-                <MaterialCommunityIcons name="clock-outline" size={12} color="#1677FF" style={{ marginRight: 4 }} />
-                <Text style={styles.comingSoonPillText}>COMING SOON</Text>
-              </View>
-              <Text style={[styles.comingSoonTitle, { color: theme.colors.text }]}>
-                This feature coming soon
-              </Text>
-              <Text style={[styles.comingSoonSubtitle, { color: theme.colors.placeholder }]}>
-                Collection & Delivery and Courtesy Car options are launching soon.
-              </Text>
-            </View>
           </View>
         </View>
       )}
@@ -3357,72 +3325,6 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bold,
     padding: 0,
     height: 22,
-  },
-  comingSoonWrapper: {
-    position: 'relative',
-    minHeight: 280,
-    borderRadius: 14,
-    overflow: 'hidden',
-  },
-  comingSoonOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-    borderRadius: 14,
-  },
-  comingSoonCard: {
-    width: '100%',
-    maxWidth: 320,
-    borderRadius: 14,
-    borderWidth: 1,
-    paddingVertical: 22,
-    paddingHorizontal: 18,
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.1,
-    shadowRadius: 12,
-    elevation: 5,
-  },
-  comingSoonIconCircle: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 10,
-  },
-  comingSoonPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#1677FF15',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-    marginBottom: 8,
-  },
-  comingSoonPillText: {
-    color: '#1677FF',
-    fontSize: 10.5,
-    fontFamily: fonts.bold,
-    letterSpacing: 0.6,
-  },
-  comingSoonTitle: {
-    fontSize: 16,
-    fontFamily: fonts.bold,
-    textAlign: 'center',
-    marginBottom: 5,
-  },
-  comingSoonSubtitle: {
-    fontSize: 12.5,
-    fontFamily: fonts.regular,
-    textAlign: 'center',
-    lineHeight: 18,
   },
   liveCcGrid: {
     flexDirection: 'row',

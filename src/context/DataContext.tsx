@@ -253,7 +253,7 @@ export const DEFAULT_UK_BENCHMARK_PRICING: GaragePricing = {
   },
   delivery: {
     dropOff: { enabled: true, price: 0, leadDays: 0, maxMiles: 15 },
-    collectAndDeliver: { enabled: true, price: 15, leadDays: 1, maxMiles: 5 },
+    collectAndDeliver: { enabled: false, price: 15, leadDays: 1, maxMiles: 5 },
     courtesyCar: { enabled: false, price: 20, leadDays: 2 },
   },
   customProducts: [],
@@ -1722,7 +1722,7 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
 
   const fetchServiceCatalog = useCallback(async (): Promise<ServiceCatalogGroup[]> => {
     try {
-      const response = await authFetch(`${BASE_URL}/services/catalog-grouped`);
+      const response = await authFetch(`${BASE_URL}/services/catalog-grouped?forGarage=true`);
       if (response.ok) {
         const data = await parseJsonResponse(response);
         if (Array.isArray(data.categories) && data.categories.length > 0) {
