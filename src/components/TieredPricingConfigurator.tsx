@@ -116,7 +116,9 @@ export function buildCatalogSelections(
     (group.services || []).forEach((svc, idx) => {
       const savedMatch = activeSaved.find(
         (s) =>
-          !s.isCustom &&
+          s &&
+          s.isActive !== false &&
+          (!s.isCustom || s.status === 'Approved') &&
           ((svc._id && s.serviceId && String(s.serviceId) === String(svc._id)) ||
             norm(s.name) === norm(svc.name))
       );
